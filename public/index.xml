@@ -11,5 +11,12 @@
 		
 		
 			<atom:link href="http://localhost:1313/index.xml" rel="self" type="application/rss+xml" />
+			<item>
+				<title>Help</title>
+				<link>http://localhost:1313/help/</link>
+				<pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate>
+				<guid>http://localhost:1313/help/</guid>
+				<description>&lt;p&gt;Hello, World&lt;/p&gt;</description>
+			</item>
 	</channel>
 </rss>

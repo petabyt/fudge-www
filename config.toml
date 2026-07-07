@@ -1,3 +1,14 @@
 baseURL = "https://fudge.app/"
 title = "FantasyFudge"
 locale = "en-us"
+contentDir = "content"
+
+[[menu.main]]
+  name = "About"
+  url = "/about/"
+  weight = 1
+
+[[menu.main]]
+  name = "Help"
+  url = "/help/"
+  weight = 2
