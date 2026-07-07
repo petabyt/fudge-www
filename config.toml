@@ -1,0 +1,18 @@
+baseURL = "https://fudge.app/"
+title = "FantasyFudge"
+languageCode = "en-us"
+
+# Optional but useful
+[params]
+  description = "description"
+
+# Navigation (if using menus)
+[[menu.main]]
+  name = "Features"
+  url = "/features/"
+  weight = 1
+
+[[menu.main]]
+  name = "Pricing"
+  url = "/pricing/"
+  weight = 2
