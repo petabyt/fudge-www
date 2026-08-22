@@ -1,1 +1,6 @@
-public
+node_modules/
+dist/
+dist-cli/
+.astro/
+libpak/
+nothing-buds/

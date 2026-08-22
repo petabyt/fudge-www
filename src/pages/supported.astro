@@ -1,0 +1,71 @@
+---
+import Base from "../layouts/Base.astro";
+import { manifests } from "../manifests";
+import { getDeviceIcon } from "../deviceIcons";
+
+const typePriority: Record<string, number> = {
+  "professional-camera": 0,
+  dashcam: 1,
+};
+
+const targets = manifests
+  .flatMap((m) =>
+    (m.targets ?? []).map((t) => ({
+      ...t,
+      moduleId: m.id,
+      moduleName: m.name,
+      isDraft: m.isDraft === true,
+    })),
+  )
+  .sort(
+    (a, b) =>
+      (typePriority[a.deviceType] ?? 2) - (typePriority[b.deviceType] ?? 2) ||
+      a.moduleName.localeCompare(b.moduleName) ||
+      a.deviceType.localeCompare(b.deviceType),
+  );
+---
+
+<Base title="Supported devices">
+  <article>
+    <h1>Supported devices</h1>
+
+    <ul class="target-list">
+      {targets.map((t) => (
+        <li>
+          <details class="target-box">
+            <summary>
+              <span
+                class="pak-icon"
+                role="img"
+                aria-label={t.deviceType}
+                title={t.deviceType}
+                style="font-size: 2rem;"
+                set:html={getDeviceIcon(t.deviceType)}
+              />
+              <span>{t.company ?? "—"}</span>
+            </summary>
+            <div class="target-info">
+              <p>
+                Module:{" "}
+                <a href={`/app/?module=${t.moduleId}`}>{t.moduleName}</a>
+                {t.isDraft && <small> (draft)</small>}
+              </p>
+              <p>Supported devices:</p>
+              {t.products?.length ? (
+                <ul>
+                  {t.products.map((product) => (
+                    <li>{product}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p><i>No specific models listed</i></p>
+              )}
+            </div>
+          </details>
+        </li>
+      ))}
+    </ul>
+
+    {!targets.length && <p>No module manifests found.</p>}
+  </article>
+</Base>

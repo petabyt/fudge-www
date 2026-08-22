@@ -1,0 +1,36 @@
+---
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+---
+
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
+    <title>{title}</title>
+    <link rel="stylesheet" href="/css/site.css">
+    <meta name="theme-color" content="#22272e" />
+  </head>
+  <body>
+    <nav>
+      <a href="/" class="brand">FantasyFudge</a>
+      <a href="/help/">Help</a>
+      <a href="/supported/">Supported</a>
+      <!--<a href="/app/">Demo</a>-->
+      <a href="https://gitlab.futo.org/daniel/fantasyfudge">Source Code</a>
+    </nav>
+
+    <main>
+      <slot />
+    </main>
+
+    <footer>
+      &copy; 2026 FantasyFudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a>
+    </footer>
+  </body>
+</html>
