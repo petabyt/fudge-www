@@ -16,5 +16,5 @@
     "types": ["node"]
   },
   "include": ["src/pak/**/*.ts"],
-  "exclude": ["node_modules", "dist-cli", "src/pak/pakHost.ts", "src/pak/pakWorker.ts"]
+  "exclude": ["node_modules", "dist-cli", "src/pak/frontend.ts", "src/pak/moduleWorker.ts"]
 }

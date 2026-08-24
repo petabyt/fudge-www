@@ -77,6 +77,102 @@ nav a:hover {
   margin: 0;
 }
 
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.btn.download-btn {
+  border-color: #71aee5;
+  background: #26303b;
+  color: #9ecdf0;
+}
+
+.btn.download-btn:hover {
+  background: #1c2530;
+  color: #c6e2fa;
+}
+
+.btn.try-btn {
+  border-color: #d9a33f;
+  background: #33301f;
+  color: #e2bd6b;
+}
+
+.btn.try-btn:hover {
+  background: #272314;
+  color: #f2d795;
+}
+
+.download {
+  padding: 2.5rem 1.25rem;
+  border-top: 4px solid #14171c;
+  text-align: center;
+}
+
+.download h2 {
+  margin: 0 0 0.5rem;
+}
+
+.download img {
+  height: 64px;
+  width: auto;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem;
+}
+
+.cards aside {
+  height: 100%;
+  margin: 0;
+  padding: 0.25rem 0.9rem 0.9rem;
+  background: #2d333c;
+  border: 4px solid #444;
+}
+
+.cards h3 {
+  margin: 0.75rem 0;
+  font-size: 1.05rem;
+}
+
+.cards p {
+  margin: 0.5rem 0 0;
+  font-size: 0.95rem;
+}
+
+.cards aside:nth-child(1) {
+  border-top-color: #4d9e51;
+}
+
+.cards aside:nth-child(1) h3 {
+  color: #82c786;
+}
+
+.cards aside:nth-child(2) {
+  border-top-color: #71aee5;
+}
+
+.cards aside:nth-child(2) h3 {
+  color: #71aee5;
+}
+
+.cards aside:nth-child(3) {
+  border-top-color: #d9a33f;
+}
+
+.cards aside:nth-child(3) h3 {
+  color: #e2bd6b;
+}
+
 .feature {
   padding: 2.5rem 1.25rem;
   border-top: 4px solid #14171c;
@@ -112,22 +208,8 @@ article {
   padding: 2rem 1.25rem;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-th,
-td {
-  text-align: left;
-  padding: 0.4rem 0.6rem;
-  border-bottom: 1px solid #444;
-  vertical-align: top;
-}
-
 button,
 select,
-input,
 .btn {
   border-radius: 0;
   border: 4px solid #444;
@@ -140,7 +222,6 @@ input,
 
 button:hover,
 select:hover,
-input:hover,
 .btn:hover {
   background: #1d2127;
 }
@@ -226,6 +307,25 @@ footer {
   font-size: 0.9rem;
 }
 
+.tagline {
+  font-size: 1.1rem;
+  color: #aab2bc;
+}
+
+.model-list {
+  columns: 2;
+}
+
+.attribution {
+  margin-top: 2rem;
+  font-size: 0.85rem;
+  color: #8a929c;
+}
+
+.target-page .target-box {
+  margin-bottom: 0.75rem;
+}
+
 @media (max-width: 800px) {
   .feature .wrap {
     grid-template-columns: 1fr;
@@ -234,5 +334,13 @@ footer {
   .shots img {
     width: auto;
     max-width: 100%;
+  }
+
+  .cards {
+    grid-template-columns: 1fr;
+  }
+
+  .model-list {
+    columns: 1;
   }
 }

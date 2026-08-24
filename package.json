@@ -1,7 +1,7 @@
 {
-  "name": "fantasyfudge",
+  "name": "fudge",
   "version": "1.0.0",
-  "description": "FantasyFudge site (Astro) + libpak demo",
+  "description": "Fudge site (Astro) + libpak demo",
   "type": "module",
   "private": true,
   "scripts": {
@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@material-symbols/svg-400": "^0.46.0",
-    "preact": "^10.4.6"
+    "preact": "^10.4.6",
+    "wrangler": "^4.125.0"
   },
   "devDependencies": {
     "@astrojs/preact": "^6.0.4",

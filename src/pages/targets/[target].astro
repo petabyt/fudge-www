@@ -1,0 +1,151 @@
+---
+import Base from "../../layouts/Base.astro";
+import { manifests } from "../../manifests";
+import { targetCopy, type TargetCopy } from "../../data/target-copy";
+import type { PakModuleManifest, PakTarget } from "../../pak/manifest";
+
+const TYPE_LABELS: Record<string, string> = {
+  "professional-camera": "camera",
+  dashcam: "dashcam",
+  earbuds: "earbuds",
+  smartwatch: "smartwatch",
+};
+
+// One page per target (company), not per module.
+export function getStaticPaths() {
+  const seen = new Set<string>();
+  const paths = [];
+  const slugify = (s: string): string =>
+    s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+  for (const manifest of manifests) {
+    for (const target of manifest.targets ?? []) {
+      let slug =
+        slugify(target.company ?? TYPE_LABELS[target.deviceType] ?? manifest.id);
+      if (seen.has(slug)) slug = `${slug}-${manifest.id}`;
+      seen.add(slug);
+      paths.push({
+        params: { target: slug },
+        props: {
+          manifest,
+          target,
+          copy: targetCopy[slug] ?? {},
+        },
+      });
+    }
+  }
+  return paths;
+}
+
+const { manifest, target, copy } = Astro.props as {
+  manifest: PakModuleManifest;
+  target: PakTarget;
+  copy: TargetCopy;
+};
+
+const company = target.company ?? manifest.name;
+const typeLabel = TYPE_LABELS[target.deviceType] ?? target.deviceType;
+const isDraft = manifest.isDraft === true;
+const noindex = isDraft || copy.noindex === true;
+
+const models = (manifest.targets ?? [])
+  .filter((t) => t.company === target.company)
+  .flatMap((t) => t.products ?? []);
+const setupOptions = (target.setupOptions ?? []).map((o) => o.title);
+
+const pageTitle = copy.title ??
+  `${company} ${typeLabel} remote control & file transfer - Fudge`;
+const description =
+  copy.intro ??
+  `Use ${manifest.name} with Fudge to connect to your ${company} ` +
+    `${typeLabel} over WiFi and Bluetooth${
+      models.length ? `, including ${models.slice(0, 4).join(", ")}` : ""
+    }. Open source, no accounts.`;
+const keywords = copy.tags ?? [
+  company.toLowerCase(),
+  typeLabel,
+  "alternative",
+  "open source",
+];
+
+// FAQPage structured data for search engines when FAQ content exists.
+const faqSchema = copy.faq?.length
+  ? JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: copy.faq.map((f) => ({
+        "@type": "Question",
+        name: f.q,
+        acceptedAnswer: { "@type": "Answer", text: f.a },
+      })),
+    })
+  : null;
+---
+
+<Base title={pageTitle} description={description} keywords={keywords}>
+  <article class="target-page">
+    {noindex && <meta name="robots" content="noindex" />}
+
+    <h1>{copy.title ?? `${company} ${typeLabel} support`}</h1>
+    <p class="tagline">{copy.tagline ?? manifest.description}</p>
+
+    <p>{copy.intro ?? description}</p>
+
+    <div class="actions">
+      <a class="btn download-btn" href={`/app/?module=${manifest.id}`}>
+        Try it in your browser
+      </a>
+      <a class="btn try-btn" href="/#download">Get the app</a>
+    </div>
+
+    {copy.features?.length && (
+      <>
+        <h2>What it can do</h2>
+        <ul>
+          {copy.features.map((f) => <li>{f}</li>)}
+        </ul>
+      </>
+    )}
+
+    {setupOptions.length > 0 && (
+      <>
+        <h2>Ways to connect</h2>
+        <ul>
+          {setupOptions.map((title) => <li>{title}</li>)}
+        </ul>
+      </>
+    )}
+
+    {models.length > 0 && (
+      <>
+        <h2>Supported {company} models</h2>
+        <ul class="model-list">
+          {models.map((m) => <li>{m}</li>)}
+        </ul>
+      </>
+    )}
+
+    {copy.faq?.length && (
+      <>
+        <h2>Frequently asked questions</h2>
+        {copy.faq.map((f) => (
+          <details class="target-box">
+            <summary>{f.q}</summary>
+            <div class="target-info"><p>{f.a}</p></div>
+          </details>
+        ))}
+      </>
+    )}
+
+    {faqSchema && (
+      <script type="application/ld+json" set:html={faqSchema} />
+    )}
+
+    <p class="attribution">
+      based on {manifest.name}
+      {manifest.author && <> created by {manifest.author}</>}
+      {manifest.website && (
+        <> (<a href={manifest.website}>source code</a>)</>
+      )}
+    </p>
+  </article>
+</Base>

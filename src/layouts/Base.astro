@@ -1,9 +1,17 @@
 ---
 interface Props {
   title: string;
+  /** Meta description; also feeds og:/twitter: tags when present. */
+  description?: string;
+  /** SEO keywords, metadata only (e.g. ["fujifilm", "camera remote"]). */
+  keywords?: string[];
+  /** Absolute-path image for social previews (e.g. "/images/og.png"). */
+  ogImage?: string;
 }
 
-const { title } = Astro.props;
+const { title, description, keywords, ogImage } = Astro.props;
+const site = Astro.site ?? new URL("https://fudge.fm");
+const canonical = new URL(Astro.url.pathname, site).href;
 ---
 
 <!DOCTYPE html>
@@ -13,12 +21,21 @@ const { title } = Astro.props;
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
     <title>{title}</title>
+    {description && <meta name="description" content={description} />}
+    {keywords && <meta name="keywords" content={keywords.join(", ")} />}
+    <link rel="canonical" href={canonical} />
+    <meta property="og:title" content={title} />
+    {description && <meta property="og:description" content={description} />}
+    {ogImage && <meta property="og:image" content={new URL(ogImage, site).href} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical} />
+    <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
     <link rel="stylesheet" href="/css/site.css">
     <meta name="theme-color" content="#22272e" />
   </head>
   <body>
     <nav>
-      <a href="/" class="brand">FantasyFudge</a>
+      <a href="/" class="brand">Fudge</a>
       <a href="/help/">Help</a>
       <a href="/supported/">Supported</a>
       <!--<a href="/app/">Demo</a>-->
@@ -30,7 +47,7 @@ const { title } = Astro.props;
     </main>
 
     <footer>
-      &copy; 2026 FantasyFudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a>
+      &copy; 2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a>
     </footer>
   </body>
 </html>
