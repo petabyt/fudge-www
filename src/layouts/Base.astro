@@ -1,4 +1,7 @@
 ---
+import devicesIcon from "@material-symbols/svg-400/sharp/devices_other.svg?raw";
+import codeIcon from "@material-symbols/svg-400/sharp/code.svg?raw";
+
 interface Props {
   title: string;
   /** Meta description; also feeds og:/twitter: tags when present. */
@@ -7,9 +10,11 @@ interface Props {
   keywords?: string[];
   /** Absolute-path image for social previews (e.g. "/images/og.png"). */
   ogImage?: string;
+  /** Extra stylesheets loaded after site.css (absolute paths). */
+  css?: string[];
 }
 
-const { title, description, keywords, ogImage } = Astro.props;
+const { title, description, keywords, ogImage, css } = Astro.props;
 const site = Astro.site ?? new URL("https://fudge.fm");
 const canonical = new URL(Astro.url.pathname, site).href;
 ---
@@ -31,15 +36,16 @@ const canonical = new URL(Astro.url.pathname, site).href;
     <meta property="og:url" content={canonical} />
     <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
     <link rel="stylesheet" href="/css/site.css">
+    {css?.map((href) => <link rel="stylesheet" href={href} />)}
     <meta name="theme-color" content="#22272e" />
   </head>
   <body>
     <nav>
       <a href="/" class="brand">Fudge</a>
       <a href="/help/">Help</a>
-      <a href="/supported/">Supported</a>
+      <a href="/supported/"><Fragment set:html={devicesIcon} />Supported Devices</a>
       <!--<a href="/app/">Demo</a>-->
-      <a href="https://gitlab.futo.org/daniel/fantasyfudge">Source Code</a>
+      <a href="https://gitlab.futo.org/daniel/fantasyfudge"><Fragment set:html={codeIcon} />Source Code</a>
     </nav>
 
     <main>

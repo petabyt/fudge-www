@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Module } from "./runtime.js";
 import { localBridge } from "./moduleBridge.js";
-import { simBuds } from "./btsim.js";
+import { simBackend } from "./sim.js";
 
 // Resolve relative to this file so the CLI works from any CWD.
 const MODULES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "modules");
@@ -58,7 +58,7 @@ async function main(): Promise<number> {
 
     const mod = await Module.load(bytes, {
         setupOption: args.setupOption,
-        bridge: localBridge(simBuds()),
+        bridge: localBridge(simBackend()),
     });
     mod.on("log", ({ source, text }) => console.log(`[${source}] ${text}`));
     mod.on("property", ({ key, value }) => console.log(`[property] ${key} = ${value}`));

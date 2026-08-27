@@ -1,0 +1,11 @@
+---
+interface Props {
+    models: string[];
+}
+
+const { models } = Astro.props;
+---
+
+<ul class="model-list">
+  {models.map((model) => <li>{model}</li>)}
+</ul>

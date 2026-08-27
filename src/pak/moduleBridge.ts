@@ -47,10 +47,6 @@ export interface BtEvent {
     data?: Uint8Array;
 }
 
-export type BridgeEvent = { kind: "bt-event"; ev: BtEvent };
-
-export type BridgeMessage = BridgeRequest | BridgeEvent;
-
 export type RpcResult =
     | { ok: true; rc: number; data?: Uint8Array }
     | { ok: false; rc: number };

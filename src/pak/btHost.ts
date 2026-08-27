@@ -8,6 +8,8 @@ import {
     type BtEvent,
     type OpResult,
 } from "./moduleBridge.js";
+import { PakDeviceFilter } from "./libpak.js";
+import { normUuid } from "./manifest.js";
 
 // Minimal Web Bluetooth surface (not in TS DOM libs).
 interface BtCharacteristic {
@@ -48,14 +50,17 @@ interface BluetoothApi {
     }): Promise<BtDevice>;
 }
 interface SerialPortLike {
-    open(o: { baudRate: number }): Promise<void>;
+    open(o: { baudRate: number; bufferSize?: number }): Promise<void>;
     close(): Promise<void>;
     readable: ReadableStream<Uint8Array> | null;
     writable: WritableStream<Uint8Array> | null;
+    connected?: boolean;
+    addEventListener?(t: "connect" | "disconnect", cb: () => void): void;
     getInfo(): { bluetoothServiceClassId?: string };
 }
 interface SerialApi {
     requestPort(o?: {
+        filters?: { bluetoothServiceClassId?: string }[];
         allowedBluetoothServiceClassIds?: string[];
     }): Promise<SerialPortLike>;
     getPorts(): Promise<SerialPortLike[]>;
@@ -64,12 +69,6 @@ interface SerialApi {
 const btApi = (): BluetoothApi | null =>
     (navigator as any).bluetooth ?? null;
 const serialApi = (): SerialApi | null => (navigator as any).serial ?? null;
-
-function norm(u: string): string {
-    const s = u.trim().toLowerCase();
-    if (/^[0-9a-f]{4}$/.test(s)) return `0000${s}-0000-1000-8000-00805f9b34fb`;
-    return s;
-}
 
 function dvBytes(v: DataView): Uint8Array {
     return new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
@@ -102,6 +101,7 @@ interface SockState {
     queue: Uint8Array[];
     serial: SerialEntry | null;
     reader: ReadableStreamDefaultReader<Uint8Array> | null;
+    writer: WritableStreamDefaultWriter<Uint8Array> | null;
     closed: boolean;
 }
 
@@ -137,14 +137,27 @@ export class BtHost {
     }
 
     /** User-gesture driven grant of a BLE device from the Web Bluetooth picker. */
-    async grantBle(serviceUuids: string[], optionalServices: string[]): Promise<string> {
+    async grantBle(
+        serviceUuids: string[],
+        namePrefixes: string[] = []
+    ): Promise<string> {
         const api = btApi();
         if (!api) throw new Error("Web Bluetooth unavailable in this browser");
-        const filters = serviceUuids.length ? [{ services: serviceUuids.map(norm) }] : undefined;
+        const filtered = serviceUuids.length > 0 || namePrefixes.length > 0;
+        const filters = filtered
+            ? [
+                    {
+                        ...(serviceUuids.length
+                            ? { services: serviceUuids.map(normUuid) }
+                            : {}),
+                        ...(namePrefixes.length ? { namePrefix: namePrefixes[0] } : {}),
+                    },
+                ]
+            : undefined;
         const device = await api.requestDevice({
             filters,
-            optionalServices: [...new Set([...serviceUuids, ...optionalServices])].map(norm),
-            acceptAllDevices: !filters,
+            optionalServices: serviceUuids.map(normUuid),
+            acceptAllDevices: !filtered,
         });
         let entry = [...this.gatt.values()].find((g) => g.device.id === device.id);
         if (!entry) {
@@ -162,12 +175,23 @@ export class BtHost {
     async grantClassic(serviceClassIds: string[]): Promise<string> {
         const api = serialApi();
         if (!api) throw new Error("Web Serial unavailable in this browser");
-        const ids = serviceClassIds.map(norm);
-        const port = await api.requestPort(ids.length ? { allowedBluetoothServiceClassIds: ids } : {});
+        const ids = serviceClassIds.map(normUuid);
+        const port = await api.requestPort(
+            ids.length
+                ? {
+                      allowedBluetoothServiceClassIds: ids,
+                      filters: ids.map((id) => ({ bluetoothServiceClassId: id })),
+                  }
+                : {}
+        );
         const existing = [...this.serial.values()].find((s) => s.port === port);
         if (existing) return existing.deviceId;
         const id = `ser:${this.nextSerial++}`;
         this.serial.set(id, { deviceId: id, port, open: false });
+        port.addEventListener?.("disconnect", () => {
+            const ser = this.serial.get(id);
+            if (ser) this.dropSerial(ser);
+        });
         return id;
     }
 
@@ -183,6 +207,17 @@ export class BtHost {
         }
         this.gatt.clear();
         this.chars.clear();
+        for (const s of this.serial.values()) {
+            if (s.open) {
+                try {
+                    void s.port.close();
+                } catch {
+                    /* ignore */
+                }
+                s.open = false;
+            }
+        }
+        this.serial.clear();
     }
 
     // -- rpc dispatch -------------------------------------------------------
@@ -207,15 +242,13 @@ export class BtHost {
                 this.availability ??= btApi() ? await btApi()!.getAvailability() : false;
                 return { rc: 0, data: new Uint8Array([this.availability ? 1 : 0]) };
             }
-            case "isSupported":
-                return {
-                    rc: 0,
-                    data: new Uint8Array([
-                        a.feat === 1 || (a.feat === 2 && btApi() && "watchAdvertisements" in (btApi() as any))
-                            ? 1
-                            : 0,
-                    ]),
-                };
+            case "isSupported": {
+                const ok =
+                    a.feat === 1 ||
+                    (a.feat === 2 && !!btApi() && "watchAdvertisements" in (btApi() as any)) ||
+                    (a.feat === 4 && !!serialApi());
+                return { rc: 0, data: new Uint8Array([ok ? 1 : 0]) };
+            }
             case "adapters.count":
                 return { rc: 0, data: new Uint8Array([1, 0, 0, 0]) };
             case "adapter.get":
@@ -263,8 +296,8 @@ export class BtHost {
                 return {
                     rc: 0,
                     data: jsonPayload({
-                        serviceId: `svc:${norm(svc.uuid)}@${a.deviceId}`,
-                        uuid: norm(svc.uuid),
+                        serviceId: `svc:${normUuid(svc.uuid)}@${a.deviceId}`,
+                        uuid: normUuid(svc.uuid),
                         handle: 0,
                     }),
                 };
@@ -272,7 +305,7 @@ export class BtHost {
             case "characteristic.get": {
                 const g = this.charOwner(a.serviceId);
                 if (!g) return { rc: 0 };
-                const svc = (await this.servicesOf(g)).find((s) => `svc:${norm(s.uuid)}` === a.serviceId);
+                const svc = (await this.servicesOf(g)).find((s) => `svc:${normUuid(s.uuid)}` === a.serviceId);
                 if (!svc) return { rc: 0 };
                 const chrs = await svc.getCharacteristics();
                 const chr = chrs[a.index];
@@ -280,14 +313,14 @@ export class BtHost {
                 const flags = Object.entries(chr.properties)
                     .filter(([, v]) => v)
                     .map(([k]) => k);
-                const id = `chr:${norm(chr.uuid)}@${g.deviceId}`;
+                const id = `chr:${normUuid(chr.uuid)}@${g.deviceId}`;
                 this.chars.set(id, this.chars.get(id) ?? { chr, queue: [], cached: chr.value ? dvBytes(chr.value) : null, notifying: false });
                 this.chars.get(id)!.chr = chr;
                 return {
                     rc: 0,
                     data: jsonPayload({
                         characteristicId: id,
-                        uuid: norm(chr.uuid),
+                        uuid: normUuid(chr.uuid),
                         handle: 0,
                         mtu: 512,
                         flags,
@@ -393,7 +426,7 @@ export class BtHost {
         const out: any[] = [];
         for (const g of this.gatt.values()) {
             const connected = !!g.server?.connected;
-            if (filter === 2 && !connected) continue;
+            if (filter === PakDeviceFilter.CONNECTED && !connected) continue;
             out.push({
                 deviceId: g.deviceId,
                 isClassic: false,
@@ -405,13 +438,14 @@ export class BtHost {
             });
         }
         for (const s of this.serial.values()) {
-            if (filter === 2 && !s.open) continue;
+            const connected = this.serialLive(s);
+            if (filter === PakDeviceFilter.CONNECTED && !connected) continue;
             out.push({
                 deviceId: s.deviceId,
                 isClassic: true,
-                isConnected: s.open,
+                isConnected: connected,
                 isBonded: true,
-                name: "Bluetooth Classic",
+                name: "",
                 macAddress: s.deviceId,
                 btClass: 0,
             });
@@ -451,15 +485,46 @@ export class BtHost {
         this.postEvent({ evType: BT_EVENT.GATT_CHAR_CHANGED, characteristicId: id, data: bytes });
     }
 
+    private serialLive(s: SerialEntry): boolean {
+        return s.open && s.port.connected !== false;
+    }
+
+    private dropSerial(s: SerialEntry): void {
+        if (!s.open) return;
+        s.open = false;
+        this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: s.deviceId });
+    }
+
     private async ensureSerialOpen(s: SerialEntry): Promise<void> {
         if (!s.open) {
-            await s.port.open({ baudRate: 9600 });
+            await s.port.open({ baudRate: 115200 });
             s.open = true;
+        }
+        if (s.port.connected === false && s.port.addEventListener) {
+            await new Promise<void>((resolve, reject) => {
+                const t = setTimeout(() => reject(new Error("serial connect timeout")), 8_000);
+                s.port.addEventListener!("connect", () => {
+                    clearTimeout(t);
+                    resolve();
+                });
+            });
         }
     }
 
+    private grabSerialStreams(sock: SockState): void {
+        const port = sock.serial!.port;
+        if (!port.writable || !port.readable) {
+            throw new Error(
+                `serial streams unavailable (readable=${!!port.readable} writable=${!!port.writable} connected=${port.connected})`
+            );
+        }
+        if (!sock.writer) sock.writer = port.writable.getWriter();
+        this.pumpSerial(sock);
+        if (!sock.reader) throw new Error("serial reader failed to start");
+    }
+
     private pumpSerial(sock: SockState): void {
-        if (sock.reader) return;
+        if (sock.reader || sock.closed) return;
         const readable = sock.serial!.port.readable;
         if (!readable) return;
         const reader = readable.getReader();
@@ -477,16 +542,17 @@ export class BtHost {
                 /* port closed */
             } finally {
                 sock.reader = null;
+                if (sock.serial) this.dropSerial(sock.serial);
             }
         })();
     }
 
     private async openSocket(a: { deviceId: string; uuid: string }): Promise<OpResult> {
-        const uuid = norm(a.uuid);
+        const uuid = normUuid(a.uuid);
         const g = this.gattEntry(a.deviceId);
         if (g) {
             const svcs = await this.servicesOf(g);
-            let svc = svcs.find((s) => norm(s.uuid) === uuid);
+            let svc = svcs.find((s) => normUuid(s.uuid) === uuid);
             if (!svc && a.uuid === "") svc = svcs[0];
             if (!svc) return { rc: PAK_ERR.NO_CONNECTION };
             const chrs = await svc.getCharacteristics();
@@ -502,10 +568,11 @@ export class BtHost {
             const state: SockState = {
                 deviceId: g.deviceId,
                 tx,
-                rxId: rx ? `chr:${norm(rx.uuid)}@${g.deviceId}` : null,
+                rxId: rx ? `chr:${normUuid(rx.uuid)}@${g.deviceId}` : null,
                 queue: [],
                 serial: null,
                 reader: null,
+                writer: null,
                 closed: false,
             };
             if (rx) {
@@ -534,10 +601,16 @@ export class BtHost {
                 queue: [],
                 serial: ser,
                 reader: null,
+                writer: null,
                 closed: false,
             };
             this.sockets.set(sockId, state);
-            this.pumpSerial(state);
+            try {
+                this.grabSerialStreams(state);
+            } catch (e) {
+                this.sockets.delete(sockId);
+                throw e;
+            }
             return { rc: 0, data: jsonPayload({ socketId: sockId }) };
         }
         return { rc: PAK_ERR.NO_CONNECTION };
@@ -553,18 +626,18 @@ export class BtHost {
                 return { rc: 0 };
             }
             if (sock.serial) {
-                const writer = sock.serial.port.writable?.getWriter();
+                const writer = sock.writer;
                 if (!writer) return { rc: PAK_ERR.IO };
-                try {
-                    await writer.write(a.data);
-                } finally {
-                    writer.releaseLock();
-                }
+                await writer.write(a.data);
                 return { rc: 0 };
             }
             return { rc: PAK_ERR.NO_CONNECTION };
         } catch (e) {
             console.warn("pak btHost write:", String(e));
+            if (sock.serial) {
+                this.dropSerial(sock.serial);
+                return { rc: PAK_ERR.DISCONNECTED };
+            }
             return { rc: PAK_ERR.IO };
         }
     }
@@ -592,6 +665,14 @@ export class BtHost {
                 /* ignore */
             }
             sock.reader = null;
+        }
+        if (sock.writer) {
+            try {
+                sock.writer.releaseLock();
+            } catch {
+                /* ignore */
+            }
+            sock.writer = null;
         }
         if (sock.rxId) {
             const st = this.chars.get(sock.rxId);

@@ -1,7 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import { manifests } from "../manifests";
-import { getDeviceIcon } from "../deviceIcons";
+import { loadDeviceIcon } from "../components/deviceIcons";
 
 const typePriority: Record<string, number> = {
   "professional-camera": 0,
@@ -23,6 +23,15 @@ const targets = manifests
       a.moduleName.localeCompare(b.moduleName) ||
       a.deviceType.localeCompare(b.deviceType),
   );
+
+// Resolve icons at build time so this page ships zero icon bytes to clients.
+const icons = new Map(
+  await Promise.all(
+    [...new Set(targets.map((t) => t.deviceType))].map(
+      async (type) => [type, await loadDeviceIcon(type)] as const,
+    ),
+  ),
+);
 ---
 
 <Base title="Supported devices">
@@ -35,12 +44,12 @@ const targets = manifests
           <details class="target-box">
             <summary>
               <span
-                class="pak-icon"
+                class="device-icon"
                 role="img"
                 aria-label={t.deviceType}
                 title={t.deviceType}
                 style="font-size: 2rem;"
-                set:html={getDeviceIcon(t.deviceType)}
+                set:html={icons.get(t.deviceType)}
               />
               <span>{t.company ?? "—"}</span>
             </summary>

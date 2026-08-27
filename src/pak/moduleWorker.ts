@@ -5,16 +5,34 @@ import { mailboxBridge, type BtEvent } from "./moduleBridge.js";
 export interface WorkerInitMessage {
     type: "init";
     wasmUrl: string;
-    targetIndex: number;
     setupOption?: string;
     bridgePort?: MessagePort;
     bridgeSab?: SharedArrayBuffer;
 }
 
+export interface WorkerSetSetting {
+    name: string;
+    type: number;
+    value: number | string;
+}
+
 export interface WorkerCommandMessage {
     type: "command";
-    cmd: "runTest" | "cancelJob";
+    cmd:
+        | "cancelJob"
+        | "connect"
+        | "switchScreen"
+        | "setSetting"
+        | "customCommand"
+        | "disconnect";
     job: number;
+    /** switchScreen */
+    oldScreen?: number;
+    newScreen?: number;
+    /** setSetting */
+    setting?: WorkerSetSetting;
+    /** customCommand */
+    args?: string[];
 }
 
 export type MainToWorker = WorkerInitMessage | WorkerCommandMessage;
@@ -27,6 +45,7 @@ let mod: Module | null = null;
 let tickTimer: ReturnType<typeof setTimeout> | null = null;
 let lastTickAt = 0;
 let tickIntervalMs = 1000;
+let connected = false;
 let pendingEvents: BtEvent[] = [];
 
 function post(msg: WorkerToMain): void {
@@ -48,6 +67,7 @@ function stopTicks(): void {
 
 function scheduleTick(): void {
     stopTicks();
+    if (!connected) return;
     const fire = (): void => {
         const now = Date.now();
         const usSinceLast = lastTickAt ? (now - lastTickAt) * 1000 : 0;
@@ -71,7 +91,7 @@ async function init(msg: WorkerInitMessage): Promise<void> {
 
         mod.on("tickInterval", ({ us }) => {
             tickIntervalMs = Math.max(1, Math.round(us / 1000));
-            scheduleTick();
+            if (connected) scheduleTick();
         });
         for (const name of [
             "log",
@@ -88,12 +108,6 @@ async function init(msg: WorkerInitMessage): Promise<void> {
 
         if (mod.init() !== 0) throw new Error("module init() failed");
 
-        let rcConn = mod.tryConnectBluetooth(1);
-        if (rcConn !== 0) {
-            mod.findConnection(1);
-        }
-
-        scheduleTick();
         post({ type: "status", status: "ready" });
     } catch (err) {
         post({ type: "status", status: "error", detail: String(err) });
@@ -110,10 +124,37 @@ async function init(msg: WorkerInitMessage): Promise<void> {
         pendingEvents.push(msg.ev);
     } else if (msg?.type === "command" && mod) {
         drainEvents();
-        if (msg.cmd === "runTest") {
-            mod.runTest(msg.job);
-        } else if (msg.cmd === "cancelJob") {
-            mod.cancelJob(msg.job);
+        switch (msg.cmd as WorkerCommandMessage["cmd"]) {
+            case "cancelJob":
+                mod.cancelJob(msg.job);
+                break;
+            case "connect": {
+                let rc = mod.tryConnectBluetooth(msg.job);
+                if (rc !== 0) rc = mod.findConnection(msg.job);
+                if (rc === 0) {
+                    connected = true;
+                    lastTickAt = 0;
+                    scheduleTick();
+                }
+                post({ type: "event", name: "connect", payload: { job: msg.job, rc } });
+                break;
+            }
+            case "switchScreen":
+                mod.switchScreen(msg.oldScreen ?? 0, msg.newScreen ?? 0, msg.job);
+                break;
+            case "setSetting":
+                if (msg.setting) mod.setWidgetValue(msg.setting, msg.job);
+                break;
+            case "customCommand":
+                if (msg.args?.length) mod.customCommand(msg.args, msg.job);
+                break;
+            case "disconnect": {
+                connected = false;
+                stopTicks();
+                mod.disconnect();
+                post({ type: "event", name: "disconnected", payload: {} });
+                break;
+            }
         }
         drainEvents();
     }

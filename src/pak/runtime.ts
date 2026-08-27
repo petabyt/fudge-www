@@ -7,6 +7,7 @@ import {
     PakSavedConnection,
     PakStorageInfo,
     decodeWidget,
+    writeSettingWidget,
 } from "./structs.js";
 import { btImports } from "./bluetooth.js";
 import { PAK_ERR, type BtEvent, type ModuleBridge } from "./moduleBridge.js";
@@ -506,6 +507,7 @@ export class Module {
     }
 
     findConnection(job = 0): number {
+        if (!this.fns["on_find_connection"]) return PAK_ERR.UNIMPLEMENTED;
         return this.callFn("on_find_connection", this.modPtr, job);
     }
 
@@ -515,6 +517,59 @@ export class Module {
 
     disconnect(): number {
         return this.callFn("on_disconnect", this.modPtr);
+    }
+
+    /** Ask the module to transition screens (enum PakScreen). */
+    switchScreen(oldScreen = 0, newScreen = 0, job = 0): number {
+        return this.callFn("on_switch_screen", this.modPtr, oldScreen, newScreen, job);
+    }
+
+    /**
+     * Invoke on_custom_command with an argument vector (NULL-terminated char*
+     * array in scratch memory, freed after the callback returns). Output
+     * arrives via the usual log events.
+     */
+    customCommand(argv: string[], job = 0): number {
+        const strs: number[] = [];
+        const allocStr = (s: string): number => {
+            const p = this.allocString(s);
+            strs.push(p);
+            return p;
+        };
+        const vec = this.alloc((argv.length + 1) * 4, 4);
+        argv.forEach((arg, i) => this.mem.setU32(vec + i * 4, allocStr(arg)));
+        this.mem.setU32(vec + argv.length * 4, 0); // NULL terminator
+        try {
+            return this.callFn("on_custom_command", this.modPtr, job, argv.length, vec);
+        } finally {
+            this.free(vec);
+            for (const s of strs) this.free(s);
+        }
+    }
+
+    /**
+     * Materializes a PakWidget for a user edit in scratch memory and invokes
+     * on_setting_changed. Scratch (including string payloads) is freed after
+     * the callback returns.
+     */
+    setWidgetValue(
+        v: { name: string; type: number; value: number | string },
+        job = 0
+    ): number {
+        const strs: number[] = [];
+        const allocStr = (s: string): number => {
+            const p = this.allocString(s);
+            strs.push(p);
+            return p;
+        };
+        const p = this.alloc(32, 4); // sizeof(PakWidget)
+        writeSettingWidget(this.mem, p, v, allocStr);
+        try {
+            return this.callFn("on_setting_changed", this.modPtr, job, p);
+        } finally {
+            this.free(p);
+            for (const s of strs) this.free(s);
+        }
     }
 
     sleepMs(ms: number): void {
@@ -533,6 +588,9 @@ export class Module {
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
+
+/** enum PakScreen (libpak/include/runtime.h) — re-exported for convenience. */
+export { PakScreen } from "./libpak.js";
 
 export interface ModuleEvents {
     /** pak_debug_log / pak_global_log output */

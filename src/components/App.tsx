@@ -1,223 +1,562 @@
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Frontend } from "../pak/frontend";
+import { PakScreen, WidgetType } from "../pak/libpak.js";
 import { manifests } from "../manifests";
-import { getDeviceIcon } from "../deviceIcons";
-import { manifestTargets, type PakModuleManifest, type PakTarget } from "../pak/manifest";
+import {
+    manifestTargets,
+    webDemoRunnable,
+    wasmBlobName,
+    type PakModuleManifest,
+    type PakTarget,
+} from "../pak/manifest";
+import {
+    Connecting,
+    OptionPicker,
+    TargetGrid,
+    UnsupportedTarget,
+    type ConnPhase,
+} from "./screens/Connecting";
+import { Dashboard } from "./screens/Dashboard";
+import type { DecodedWidget } from "./types";
 
 const base = import.meta.env.BASE_URL;
+const CONNECT_JOB = 1;
 
-function DeviceIcon({ deviceType }: { deviceType: string | undefined }) {
-    return (
-        <span
-            class="pak-icon"
-            style={{ fontSize: "1.1rem" }}
-            dangerouslySetInnerHTML={{ __html: getDeviceIcon(deviceType) }}
-        />
-    );
+type Step = "target" | "option" | "connecting" | "dashboard";
+
+interface Selection {
+    moduleId?: string;
+    targetIndex?: number;
+    setupOption?: string;
 }
 
-function readUrlParams(): { moduleId: string; targetIndex: number; setupOption?: string } {
-    const q = new URLSearchParams(window.location.search);
-    const moduleId = q.get("module") ?? undefined;
-    const targetIndex = Math.max(0, parseInt(q.get("target") ?? "0", 10) || 0);
-    const option = q.get("option") ?? undefined;
+/** A history entry: selection params + which screen is showing. Unsupported
+ * (JS-module) targets have no screen of their own - the dialog is derived
+ * in render whenever the selected manifest isn't web-runnable. */
+interface Route {
+    sel: Selection;
+    screen?: "option" | "connecting" | "dashboard";
+}
+
+function parseRoute(search: string): Route {
+    const q = new URLSearchParams(search);
+    const fallback = manifests.some((m) => m.id === "dummy")
+        ? "dummy"
+        : manifests[0]?.id;
     return {
-        // dummy is the only non-draft module and the one with a testable wasm
-        moduleId: moduleId || (manifests.some((m) => m.id === "dummy") ? "dummy" : manifests[0]?.id),
-        targetIndex,
-        setupOption: option || undefined,
+        sel: {
+            moduleId: q.get("module") ?? fallback,
+            targetIndex: q.has("target")
+                ? Math.max(0, parseInt(q.get("target") ?? "0", 10) || 0)
+                : undefined,
+            setupOption: q.has("option") ? q.get("option")! : undefined,
+        },
+        screen: (q.get("screen") as Route["screen"]) ?? undefined,
     };
 }
 
-export default function App() {
-    const initial = readUrlParams();
-    const [moduleId, setModuleId] = useState<string | undefined>(initial.moduleId);
-    const [error, setError] = useState<string | null>(null);
-    const [status, setStatus] = useState<"idle" | "loading" | "ready">("idle");
-    const [props, setProps] = useState<Map<string, string>>(new Map());
-    const [logs, setLogs] = useState<string[]>([]);
-    const clientRef = useRef<Frontend | null>(null);
-    const logBoxRef = useRef<HTMLDivElement>(null);
+function resolveTarget(sel: Selection): {
+    m?: PakModuleManifest;
+    t?: PakTarget;
+} {
+    const m = manifests.find((x) => x.id === sel.moduleId);
+    const t =
+        m && sel.targetIndex !== undefined
+            ? manifestTargets(m)[sel.targetIndex]
+            : undefined;
+    return { m, t };
+}
 
-    const manifest: PakModuleManifest | undefined = manifests.find((m) => m.id === moduleId);
-    const targetIndex = initial.targetIndex;
-    const setupOption = initial.setupOption;
+/** Screen implied by bare ?module&target URLs (no explicit screen=). */
+function inferScreen(sel: Selection): "option" | "connecting" | undefined {
+    if (sel.targetIndex === undefined) return undefined;
+    return resolveTarget(sel).t?.setupOptions?.length ? "option" : "connecting";
+}
+
+function routeUrl(r: Route): string {
+    const q = new URLSearchParams();
+    if (r.sel.moduleId) q.set("module", r.sel.moduleId);
+    if (r.sel.targetIndex !== undefined)
+        q.set("target", String(r.sel.targetIndex));
+    if (r.sel.setupOption) q.set("option", r.sel.setupOption);
+    if (r.screen) q.set("screen", r.screen);
+    const qs = q.toString();
+    return `${location.pathname}${qs ? `?${qs}` : ""}`;
+}
+
+function viewStep(r: Route): Step {
+    if (r.sel.targetIndex === undefined) return "target";
+    return r.screen ?? inferScreen(r.sel) ?? "connecting";
+}
+
+export default function App() {
+    const initial = parseRoute(window.location.search);
+    const [sel, setSel] = useState<Selection>(initial.sel);
+    const manifest: PakModuleManifest | undefined = manifests.find(
+        (m) => m.id === sel.moduleId
+    );
     const targets = manifest ? manifestTargets(manifest) : [];
-    const target: PakTarget | undefined = targets[targetIndex];
+    const target: PakTarget | undefined =
+        sel.targetIndex !== undefined ? targets[sel.targetIndex] : undefined;
+
+    const [step, setStep] = useState<Step>(() => viewStep(initial));
+
+    const clientRef = useRef<Frontend | null>(null);
+    const runIdRef = useRef(0);
+    const autoStartedRef = useRef(false);
+    const cancelReqRef = useRef(false);
+    const forceCancelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const seqRef = useRef(0);
+
+    const [connPhase, setConnPhase] = useState<ConnPhase>("idle");
+    const [connError, setConnError] = useState<string | null>(null);
+    const [cancelPending, setCancelPending] = useState(false);
+    const [percent, setPercent] = useState<number | null>(null);
+    const [logs, setLogs] = useState<string[]>([]);
+    const [props, setProps] = useState<Map<string, string>>(new Map());
+    const [widgets, setWidgets] = useState<Map<string, DecodedWidget>>(
+        new Map()
+    );
+
+    /** Latest step/phase/sel for use inside the stable popstate handler. */
+    const navRef = useRef({ step, connPhase, sel });
+    navRef.current = { step, connPhase, sel };
+
+    // -- history --------------------------------------------------------------
+    // Two writers only: programmatic pushes apply their own state right
+    // away, and the popstate handler below handles browser-initiated moves.
+
+    const applyRoute = (r: Route): void => {
+        setSel(r.sel);
+        setStep(viewStep(r));
+    };
+
+    const pushRoute = (r: Route): void => {
+        history.pushState(
+            { fudgeApp: ++seqRef.current },
+            "",
+            routeUrl(r)
+        );
+        applyRoute(r);
+    };
+
+    /** Back-like exit from the current screen. Uses real history.back() when
+     * the current entry is one we pushed (marker > root), so stale forward
+     * entries don't linger; otherwise rewrites to the fallback in place so
+     * Back never exits the site unexpectedly. */
+    const goBack = (fallback: Route): void => {
+        const mark = (history.state as { fudgeApp?: number } | null)?.fudgeApp;
+        if (mark !== undefined && mark > 0) {
+            history.back();
+        } else {
+            history.replaceState({ fudgeApp: seqRef.current }, "", routeUrl(fallback));
+            applyRoute(fallback);
+        }
+    };
 
     const appendLog = (line: string): void => {
         setLogs((prev) => [...prev.slice(-199), line]);
     };
 
-    useEffect(() => {
-        logBoxRef.current?.scrollTo(0, logBoxRef.current.scrollHeight);
-    }, [logs]);
+    const company = target?.company ?? target?.companies?.[0] ?? manifest?.name;
 
-    const validateAndWarn = (): string | null => {
-        if (!manifest) return `no module "${moduleId}" in embedded manifests`;
-        if (!target) return `no target #${targetIndex} in ${manifest.name}`;
-        if (
-            setupOption &&
-            target.setupOptions &&
-            !target.setupOptions.some((o) => o.name === setupOption)
-        ) {
-            return `unknown option "${setupOption}" for target ${target.deviceType}`;
-        }
-        return null;
+    /** Reset all per-session state. */
+    const resetSession = (): void => {
+        setProps(new Map());
+        setWidgets(new Map());
+        setPercent(null);
+        setConnError(null);
     };
 
-    const loadModule = async (): Promise<void> => {
-        setError(validateAndWarn());
-        setStatus("loading");
-        setProps(new Map());
+    const routeEvent = (name: string, payload: unknown): void => {
+        switch (name) {
+            case "log": {
+                const p = payload as { source: string; text: string };
+                appendLog(`${p.source}: ${p.text}`);
+                break;
+            }
+            case "property": {
+                const p = payload as { key: string; value: string };
+                setProps((prev) => new Map(prev).set(p.key, p.value));
+                break;
+            }
+            case "progress": {
+                const p = payload as { job: number; percent: number };
+                if (p.job === CONNECT_JOB) setPercent(p.percent);
+                break;
+            }
+            case "widget": {
+                const w = payload as DecodedWidget;
+                setWidgets((prev) => new Map(prev).set(w.name, w));
+                break;
+            }
+            default:
+                break;
+        }
+    };
+
+    /**
+     * Full connect flow for one target. The radio picker opens first so it
+     * runs inside the entering user gesture; wasm load and on_try_connect
+     * run concurrently behind it.
+     */
+    const startConnection = async (
+        m: PakModuleManifest,
+        t: PakTarget,
+        option?: string
+    ): Promise<void> => {
+        const runId = ++runIdRef.current;
+        clientRef.current?.terminate();
+        if (forceCancelTimer.current) {
+            clearTimeout(forceCancelTimer.current);
+            forceCancelTimer.current = null;
+        }
+        cancelReqRef.current = false;
+        setCancelPending(false);
+        resetSession();
         setLogs([]);
+        setConnPhase("loading");
+
+        const { client, ready } = Frontend.spawn();
+        clientRef.current = client;
+        client.onEvent((name, payload) => {
+            if (runIdRef.current === runId) routeEvent(name, payload);
+        });
+        // Kick off wasm load immediately; completion arrives via `ready`.
+        void client.init({
+            wasmUrl: `${base}modules/${wasmBlobName(m)}`,
+            setupOption: option,
+        });
+
+        // Radio grant: opens the Web Bluetooth/Serial picker in-gesture.
+        // Targets with no bluetooth filter (e.g. the dummy module) have
+        // nothing to pick - skip pairing and fall straight through to
+        // on_find_connection. Otherwise pair using the target's filters.
+        const disc = t.bluetoothFilter ?? [];
+        const uuids = disc.flatMap((d) => d.serviceUuids ?? []);
+        const classic = disc.some((d) => d.classic);
+        // "CMF.*" -> namePrefix "CMF"; fancier regexes can't cross into Web
+        // Bluetooth, and mfgData/mfgDataMask stay unmapped for now.
+        const prefixes = disc
+            .map((d) => d.namePattern?.replace(/\.\*$/, ""))
+            .filter((p): p is string => !!p);
+        if (!uuids.length && !prefixes.length) {
+            appendLog("[connect] no device filter - skipping pairing");
+        } else {
+            try {
+                await client.connectBluetooth(uuids, prefixes, { classic });
+                if (runIdRef.current !== runId) return;
+                appendLog("[connect] device granted");
+            } catch (e) {
+                if (runIdRef.current !== runId) return;
+                const msg = String((e as Error)?.message ?? e);
+                appendLog(`[connect] ${msg}`);
+                if (/gesture|user activation/i.test(msg)) {
+                    // Deep link without a gesture: let the user click instead.
+                    setConnPhase("picker");
+                } else if (/cancel|dismiss|choose|no devices/i.test(msg)) {
+                    // Pairing dialog was closed: stay here so the user can
+                    // retry or exit via Cancel.
+                    setConnPhase("failed");
+                } else {
+                    setConnPhase("failed");
+                    setConnError(msg);
+                }
+                return;
+            }
+        }
+
+        try {
+            await ready;
+        } catch (e) {
+            if (runIdRef.current !== runId) return;
+            setConnPhase("failed");
+            setConnError(String(e));
+            return;
+        }
+        if (runIdRef.current !== runId) return;
+
+        setConnPhase("connecting");
+        appendLog("[connect] running on_try_connect...");
+        const rc = await client.connect(CONNECT_JOB);
+        if (runIdRef.current !== runId) return;
+
+        if (cancelReqRef.current) {
+            // Cancel was requested while the job ran; the module acknowledged
+            // it (or the force timer fired) - wind down and go back.
+            teardown();
+            goBack({ sel: {} });
+            return;
+        }
+
+        if (rc === 0) {
+            client.switchScreen(PakScreen.NONE, PakScreen.DASHBOARD, CONNECT_JOB);
+            setPercent(100);
+            pushRoute({
+                sel: {
+                    moduleId: m.id,
+                    targetIndex: Math.max(0, targets.indexOf(t)),
+                    setupOption: option,
+                },
+                screen: "dashboard",
+            });
+        } else {
+            appendLog(`[connect] connection failed (rc=${rc})`);
+            setConnPhase("failed");
+            setConnError(`connection failed (rc=${rc})`);
+        }
+    };
+
+    /** Kill the current worker/session and reset cancel bookkeeping. */
+    const teardown = (): void => {
+        runIdRef.current++;
+        if (forceCancelTimer.current) {
+            clearTimeout(forceCancelTimer.current);
+            forceCancelTimer.current = null;
+        }
+        cancelReqRef.current = false;
+        setCancelPending(false);
         try {
             clientRef.current?.terminate();
-            const { client, ready } = Frontend.spawn();
-            clientRef.current = client;
-            client.onEvent((name, payload) => {
-                if (name === "property") {
-                    const p = payload as { key: string; value: string };
-                    setProps((prev) => new Map(prev).set(p.key, p.value));
-                    appendLog(`[property] ${p.key} = ${p.value}`);
-                } else {
-                    appendLog(`[${name}] ${JSON.stringify(payload)}`);
-                }
-            });
-            await client.init({
-                wasmUrl: `${base}modules/${manifest?.id}.wasm`,
-                targetIndex,
-                setupOption,
-            });
-            setStatus("ready");
-        } catch (e) {
-            setError(String(e));
-            setStatus("idle");
+        } catch {
+            /* already gone */
         }
+        clientRef.current = null;
     };
 
-    const discoveryUuids = (target?.bluetoothDiscovery ?? []).flatMap((d) => d.serviceUuids);
-    const [connecting, setConnecting] = useState(false);
+    // -- history effects -------------------------------------------------------
 
-    const connectDevice = async (): Promise<void> => {
-        const client = clientRef.current;
-        if (!client) return;
-        setConnecting(true);
-        try {
-            const id = await client.connectBluetooth(discoveryUuids);
-            appendLog(`[connect] granted ${id}`);
-        } catch (e) {
-            const msg = String((e as Error)?.message ?? e);
-            if (!/cancel|dismiss|choose/i.test(msg)) setError(msg);
-            else appendLog("[connect] cancelled");
-        } finally {
-            setConnecting(false);
+    // Browser-initiated navigation: reconcile state from the URL. Never
+    // pushes; leaving a live session cancels + tears down, landing on a
+    // connecting entry goes to the idle phase (no auto-retry), and a dead
+    // dashboard entry is rewritten to the grid.
+    useEffect(() => {
+        const onPop = (): void => {
+            const next = parseRoute(location.search);
+            const cur = navRef.current;
+
+            const staysInSession =
+                clientRef.current !== null &&
+                next.screen === "dashboard" &&
+                next.sel.moduleId === cur.sel.moduleId &&
+                next.sel.targetIndex === cur.sel.targetIndex;
+            if (clientRef.current && !staysInSession) {
+                if (cur.connPhase === "connecting")
+                    clientRef.current.cancelJob(CONNECT_JOB);
+                teardown();
+                resetSession();
+                setLogs([]);
+            }
+
+            if (next.screen === "dashboard" && !clientRef.current) {
+                const grid: Route = { sel: {} };
+                history.replaceState(
+                    { fudgeApp: seqRef.current },
+                    "",
+                    routeUrl(grid)
+                );
+                applyRoute(grid);
+                return;
+            }
+
+            applyRoute(next);
+            if (viewStep(next) === "connecting") setConnPhase("idle");
+        };
+        window.addEventListener("popstate", onPop);
+        return () => window.removeEventListener("popstate", onPop);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Mount: normalize legacy deep links (?module&target without screen=)
+    // into a marked root entry, then keep their auto-connect behavior - only
+    // history entries take the idle path instead.
+    useEffect(() => {
+        if (initial.sel.targetIndex !== undefined && !initial.screen) {
+            const m = resolveTarget(initial.sel).m;
+            const screen =
+                m && webDemoRunnable(m) ? inferScreen(initial.sel) : undefined;
+            history.replaceState(
+                { fudgeApp: 0 },
+                "",
+                routeUrl({ sel: initial.sel, screen })
+            );
         }
+        if (autoStartedRef.current) return;
+        const { m, t } = resolveTarget(initial.sel);
+        if (m && t && webDemoRunnable(m) && viewStep(initial) === "connecting") {
+            autoStartedRef.current = true;
+            setConnPhase("loading");
+            void startConnection(m, t, initial.sel.setupOption);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const chooseTarget = (moduleId: string, targetIndex: number): void => {
+        const m = manifests.find((x) => x.id === moduleId)!;
+        const t = manifestTargets(m)[targetIndex];
+        const selNext: Selection = { moduleId, targetIndex };
+        const runnable = webDemoRunnable(m);
+        // Unsupported targets get no screen of their own; the render layer
+        // derives the dialog from !webDemoRunnable.
+        pushRoute({
+            sel: selNext,
+            screen: runnable
+                ? t.setupOptions?.length
+                    ? "option"
+                    : "connecting"
+                : undefined,
+        });
+        if (!runnable) return;
+        if (!t.setupOptions?.length) void startConnection(m, t);
     };
 
-    const battery = props.get("battery-main");
-    const optionTitle =
-        setupOption && target?.setupOptions?.find((o) => o.name === setupOption)?.title;
+    const chooseOption = (optionName?: string): void => {
+        const selNext: Selection = { ...sel, setupOption: optionName };
+        pushRoute({ sel: selNext, screen: "connecting" });
+        if (manifest && target) void startConnection(manifest, target, optionName);
+    };
+
+    const cancelConnect = (): void => {
+        const c = clientRef.current;
+        if (!c || cancelReqRef.current) return;
+        if (connPhase === "connecting") {
+            // Module is blocked inside on_try_connect: flag the job cancelled
+            // (pak_rt_is_job_cancelled) and let it wind down gracefully.
+            cancelReqRef.current = true;
+            setCancelPending(true);
+            appendLog("[connect] cancel requested...");
+            c.cancelJob(CONNECT_JOB);
+            // Modules that never poll the flag still get killed eventually.
+            forceCancelTimer.current = setTimeout(() => {
+                teardown();
+                goBack({ sel: {} });
+            }, 5000);
+            return;
+        }
+        // No module code in flight: safe to kill outright.
+        teardown();
+        goBack({ sel: {} });
+    };
+
+    const sendSetting = (w: DecodedWidget, value: number | string): void => {
+        // Per libpak semantics: a widget change updates the value host-side
+        // and on_setting_changed merely notifies the module - no echo is
+        // expected. This map IS the host-side store, so apply the new value
+        // here immediately (tick-driven re-renders would otherwise reset the
+        // controls); genuine pak_rt_set_widget events still overwrite it.
+        setWidgets((prev) => {
+            const cur = prev.get(w.name);
+            if (!cur) return prev;
+            const next: DecodedWidget = { ...cur, value };
+            if (w.type === WidgetType.Slider && cur.slider) {
+                next.slider = { ...cur.slider, v: Number(value) };
+            }
+            return new Map(prev).set(w.name, next);
+        });
+        clientRef.current?.setSetting({ name: w.name, type: w.type, value });
+    };
+
+    /** Debug terminal line -> on_custom_command argv. */
+    const sendCommand = (line: string): void => {
+        const args = line.trim().split(/\s+/).filter(Boolean);
+        if (!args.length) return;
+        appendLog(`> ${args.join(" ")}`);
+        clientRef.current?.customCommand(args);
+    };
+
+    const disconnectDevice = async (): Promise<void> => {
+        const c = clientRef.current;
+        if (c) {
+            // Let on_disconnect run in the worker first - posting it after
+            // teardown() would send it to a terminated worker and hang.
+            // Race with a timeout so a dead worker can't block navigation.
+            await Promise.race([
+                c.disconnect().catch(() => {}),
+                new Promise((r) => setTimeout(r, 2000)),
+            ]);
+        }
+        teardown();
+        resetSession();
+        setLogs([]);
+        goBack({ sel: {} });
+    };
+
+    // Unsupported (JS) targets: the dialog is derived from the selection, not
+    // a step of its own, so Back from it works like any other screen.
+    const unsupported =
+        step !== "target" &&
+        !!manifest &&
+        !!target &&
+        !webDemoRunnable(manifest);
+    if (unsupported && target && manifest) {
+        return (
+            <div class="app-wrap">
+                <UnsupportedTarget
+                    company={company}
+                    deviceType={target.deviceType}
+                    onClose={() => goBack({ sel: {} })}
+                />
+            </div>
+        );
+    }
+
+    if (step === "option" && target && manifest) {
+        return (
+            <div class="app-wrap">
+                <h1>{manifest.name}</h1>
+                <OptionPicker
+                    target={target}
+                    onBack={() => goBack({ sel: {} })}
+                    onProceed={chooseOption}
+                />
+            </div>
+        );
+    }
+
+    if (step === "connecting" && target) {
+        return (
+            <div class="app-wrap">
+                <Connecting
+                    company={company}
+                    deviceType={target.deviceType}
+                    phase={connPhase}
+                    percent={percent}
+                    logs={logs}
+                    error={connError}
+                    cancelling={cancelPending}
+                    onCancel={cancelConnect}
+                    onCommand={sendCommand}
+                    onRetry={() =>
+                        manifest &&
+                        void startConnection(manifest, target, sel.setupOption)
+                    }
+                />
+            </div>
+        );
+    }
+
+    if (step === "dashboard" && target) {
+        return (
+            <div class="app-wrap">
+                <Dashboard
+                    company={company}
+                    deviceType={target.deviceType}
+                    props={props}
+                    widgets={[...widgets.values()]}
+                    logs={logs}
+                    onSetting={sendSetting}
+                    onCommand={sendCommand}
+                    onDisconnect={() => void disconnectDevice()}
+                />
+            </div>
+        );
+    }
 
     return (
-        <div style={{ padding: "2rem", fontFamily: "system-ui", maxWidth: "720px", width: "100%" }}>
-            <h1>libpak module loader</h1>
-
-            <p style={{ display: "flex", gap: "0.5rem", alignItems: "center", color: "#666" }}>
-                <label for="module-select">Module:</label>
-                <select
-                    id="module-select"
-                    value={moduleId}
-                    onChange={(e) => {
-                        clientRef.current?.terminate();
-                        clientRef.current = null;
-                        setModuleId(e.currentTarget.value);
-                        setStatus("idle");
-                        setProps(new Map());
-                        setLogs([]);
-                        setError(null);
-                    }}
-                >
-                    {!manifest && <option value={moduleId}>{moduleId}</option>}
-                    {manifests.map((m) => (
-                        <option value={m.id}>
-                            {m.name}
-                            {m.isDraft ? " (draft)" : ""}
-                        </option>
-                    ))}
-                </select>
-                <span>
-                    ?target=<code>{targetIndex}</code>
-                    {setupOption && (
-                        <>
-                            {" "}
-                            &amp;option=<code>{setupOption}</code> ({optionTitle ?? "?"})
-                        </>
-                    )}
-                </span>
-            </p>
-
-            {manifest && (
-                <p style={{ color: "#666" }}>
-                    module <b>{manifest.name}</b>
-                    {target && (
-                        <>
-                            {" "}
-                            — target <DeviceIcon deviceType={target.deviceType} />{" "}
-                            <b>{target.deviceType}</b>
-                            {target.company ? ` by ${target.company}` : ""}
-                            {target.summary ? `: ${target.summary}` : ""}
-                        </>
-                    )}
-                </p>
-            )}
-
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-                <button onClick={loadModule} disabled={status === "loading"}>
-                    {status === "loading" ? "Loading..." : status === "ready" ? "Reload" : "Load module"}
-                </button>
-                <button
-                    onClick={() => clientRef.current?.runTest()}
-                    disabled={status !== "ready"}
-                >
-                    Run test
-                </button>
-                <button onClick={connectDevice} disabled={status !== "ready" || connecting}>
-                    {connecting ? "Connecting..." : "Connect device"}
-                </button>
-            </div>
-
-            {error && <p style={{ color: "#b00" }}>Error: {error}</p>}
-
-            {status === "ready" && (
-                <div style={{ marginTop: "1rem", padding: "1rem", background: "#f0f0f0" }}>
-                    {[...props.entries()].map(([k, v]) => (
-                        <div key={k}>
-                            <b>{k}</b>: {k === "battery-main" ? `${v}%` : v}
-                        </div>
-                    ))}
-                    {!props.size && <i>no session properties yet</i>}
-                </div>
-            )}
-
-            <h3 style={{ marginBottom: "0.25rem" }}>Log</h3>
-            <div
-                ref={logBoxRef}
-                style={{
-                    height: "240px",
-                    overflowY: "auto",
-                    background: "#111",
-                    color: "#cfc",
-                    font: "12px/1.45 monospace",
-                    padding: "0.5rem",
-                }}
-            >
-                {logs.map((l, i) => (
-                    <div key={i}>{l}</div>
-                ))}
-                {!logs.length && <span style={{ color: "#777" }}>— empty —</span>}
-            </div>
+        <div class="app-wrap">
+            <h1>Choose a device</h1>
+            <TargetGrid onSelect={chooseTarget} />
         </div>
     );
 }

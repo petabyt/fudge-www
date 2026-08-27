@@ -231,26 +231,33 @@ export class PakFileMetadata {
     }
 }
 
-export enum WidgetType {
-    Button = 0,
-    Boolean,
-    Int,
-    Slider,
-    String,
-    Dropdown,
-    Graph,
+import { WidgetType } from "./libpak.js";
+
+export { WidgetType };
+
+/** Plain-object shape emitted by decodeWidget() — the module widget format
+ * the UI consumes (also shipped in worker "widget" event payloads). */
+export interface DecodedWidget {
+    name: string;
+    title: string;
+    group: string | null;
+    type: WidgetType;
+    value?: number | string;
+    slider?: { v: number; min: number; max: number };
+    options?: string[];
+    graph?: { x_axis_name: string; y_axis_name: string; values: number[] };
 }
 
 /** struct PakWidget { const char *name; const char *title; const char *group;
  *  enum WidgetType type; union SettingUnion u; } — size 32, union base @16.
  *  Decoded straight into a plain object for the UI. */
-export function decodeWidget(mem: MemIO, wPtr: number) {
+export function decodeWidget(mem: MemIO, wPtr: number): DecodedWidget {
     const r = new Reader(mem, wPtr);
     const name = r.u32();
     const title = r.u32();
     const group = r.u32();
-    const type = r.i32();
-    const out: Record<string, unknown> = {
+    const type = r.i32() as WidgetType;
+    const out: DecodedWidget = {
         name: mem.cstring(name),
         title: mem.cstring(title),
         group: group ? mem.cstring(group) : null,
@@ -285,16 +292,62 @@ export function decodeWidget(mem: MemIO, wPtr: number) {
             out.value = u.i32(); // int index_value
             break;
         }
-        case WidgetType.Graph:
+        case WidgetType.Graph: {
+            const xAxis = u.u32();
+            const yAxis = u.u32();
+            const n = Math.max(0, u.i32());
+            const ptsPtr = u.u32(); // int *
+            const points: number[] = [];
+            if (ptsPtr) {
+                const pr = new Reader(mem, ptsPtr);
+                for (let i = 0; i < n && i < 4096; i++) points.push(pr.i32());
+            }
             out.graph = {
-                x_axis_name: u.u32(),
-                y_axis_name: u.u32(),
-                n_points: u.i32(),
-                points: u.u32(),
+                x_axis_name: xAxis ? mem.cstring(xAxis) : "",
+                y_axis_name: yAxis ? mem.cstring(yAxis) : "",
+                values: points,
             };
             break;
+        }
     }
     return out;
+}
+
+/** Fill a 32-byte PakWidget describing a user setting change so the module's
+ * on_setting_changed sees the same struct shape it registered with.
+ * `allocStr` must allocate a NUL-terminated string in linear memory and
+ * return its pointer (freed by the caller after the callback returns). */
+export function writeSettingWidget(
+    mem: MemIO,
+    ptr: number,
+    v: { name: string; type: number; value: number | string },
+    allocStr: (s: string) => number
+): void {
+    const w = new Writer(mem, ptr);
+    w.setU32(allocStr(v.name));
+    w.setU32(0); // title
+    w.setU32(0); // group: dashboard
+    w.setI32(v.type);
+    switch (v.type as WidgetType) {
+        case WidgetType.Boolean:
+        case WidgetType.Int:
+        case WidgetType.Button:
+            w.setI32(Number(v.value));
+            break;
+        case WidgetType.Slider:
+            w.setI32(Number(v.value));
+            w.skip(8); // min/max are not known to the host
+            break;
+        case WidgetType.String:
+            w.setU32(allocStr(String(v.value)));
+            break;
+        case WidgetType.Dropdown:
+            w.setU32(0); // list
+            w.setI32(Number(v.value)); // index_value
+            break;
+        default:
+            break;
+    }
 }
 
 /** struct PakStorageInfo { unsigned n_files_total; enum PakSortedBy sorted_by;

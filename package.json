@@ -1,7 +1,7 @@
 {
   "name": "fudge",
   "version": "1.0.0",
-  "description": "Fudge site (Astro) + libpak demo",
+  "description": "Fudge website and browser client",
   "type": "module",
   "private": true,
   "scripts": {
@@ -10,6 +10,8 @@
     "preview": "astro preview",
     "build:cli": "tsc -p tsconfig.node.json",
     "cli": "npm run build:cli && node dist-cli/cli.js",
+    "build:test": "tsc -p tsconfig.test.json",
+    "test": "npm run build:test && node --test dist-test/tests/*.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:node": "tsc -p tsconfig.node.json --noEmit"
   },

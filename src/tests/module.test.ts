@@ -1,0 +1,76 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Module, PakScreen } from "../pak/runtime.js";
+import { localBridge, PAK_ERR } from "../pak/moduleBridge.js";
+import { simBackend } from "../pak/sim.js";
+import { WidgetType } from "../pak/libpak.js";
+
+const WASM_URL = new URL("../../modules/dummy.wasm", import.meta.url);
+
+async function loadModule(setupOption?: string) {
+    const bytes = readFileSync(WASM_URL);
+    return Module.load(bytes, {
+        setupOption,
+        bridge: localBridge(simBackend()),
+    });
+}
+
+describe("headless module flow (dummy.wasm + sim backend)", () => {
+    it("inits and connects via try_connect -> find_connection", async () => {
+        const mod = await loadModule();
+        assert.equal(mod.init(), 0);
+        // dummy has no on_try_connect_bluetooth; the sim grants a device so
+        // the missing callback reads as success - either way the CLI
+        // semantics are: fall back when nonzero.
+        let rc = mod.tryConnectBluetooth(1);
+        if (rc !== 0) rc = mod.findConnection(1);
+        assert.equal(rc, 0);
+    });
+
+    it("switches screens via on_switch_screen", async () => {
+        const mod = await loadModule();
+        mod.init();
+        assert.equal(mod.switchScreen(PakScreen.NONE, PakScreen.DASHBOARD), 0);
+    });
+
+    it("delivers widget events with decoded payloads", async () => {
+        const mod = await loadModule("camera");
+        const names: string[] = [];
+        mod.on("widget", (w) => names.push(w.name));
+        mod.init();
+        assert.deepEqual(names.sort(), ["bool", "button", "dropdown"]);
+    });
+
+    it("routes setWidgetValue into on_setting_changed", async () => {
+        const mod = await loadModule("camera");
+        mod.init();
+        let propChanged = "";
+        mod.on("log", ({ text }) => {
+            if (text.startsWith("on_prop_changed")) propChanged = text;
+        });
+        assert.equal(
+            mod.setWidgetValue({ name: "bool", type: WidgetType.Boolean, value: 1 }, 7),
+            0
+        );
+        assert.match(propChanged, /bool/);
+    });
+
+    it("runs custom commands through on_custom_command", async () => {
+        const mod = await loadModule();
+        mod.init();
+        const logs: string[] = [];
+        mod.on("log", ({ text }) => logs.push(text));
+        assert.equal(mod.customCommand(["help"]), 0);
+        assert.ok(logs.some((l) => l.includes("Foo fighters")));
+    });
+
+    it("honours job cancellation (setup=slow)", async () => {
+        const mod = await loadModule("slow");
+        mod.init();
+        mod.cancelJob(3);
+        const t0 = Date.now();
+        assert.equal(mod.findConnection(3), PAK_ERR.CANCELLED);
+        assert.ok(Date.now() - t0 < 1000);
+    });
+});

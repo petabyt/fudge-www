@@ -45,9 +45,16 @@ nav .brand {
 nav a {
   display: flex;
   align-items: center;
+  gap: 0.55rem;
   color: #d6dae0;
   text-decoration: none;
   padding: 0 0.9rem;
+}
+
+nav a svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
 }
 
 nav a:hover {
@@ -65,11 +72,12 @@ nav a:hover {
   background:
     linear-gradient(
       to bottom,
-      #22272e 32%,
+      #22272e 20%,
       rgba(34, 39, 46, 0.86) 48%,
       rgba(34, 39, 46, 0) 78%
     ),
-    url("/images/vendor-apps.png") center bottom / cover no-repeat;
+    url("/images/devices.png") center bottom / cover no-repeat;
+    background-color: #bfc5b287;
 }
 
 .hero h1 {
@@ -83,28 +91,6 @@ nav a:hover {
   justify-content: center;
   gap: 1rem;
   margin-top: 1.5rem;
-}
-
-.btn.download-btn {
-  border-color: #71aee5;
-  background: #26303b;
-  color: #9ecdf0;
-}
-
-.btn.download-btn:hover {
-  background: #1c2530;
-  color: #c6e2fa;
-}
-
-.btn.try-btn {
-  border-color: #d9a33f;
-  background: #33301f;
-  color: #e2bd6b;
-}
-
-.btn.try-btn:hover {
-  background: #272314;
-  color: #f2d795;
 }
 
 .download {
@@ -210,6 +196,7 @@ article {
 
 button,
 select,
+input:not([type="checkbox"]):not([type="range"]),
 .btn {
   border-radius: 0;
   border: 4px solid #444;
@@ -226,18 +213,80 @@ select:hover,
   background: #1d2127;
 }
 
+/* text entry shouldn't inherit the pointer cursor */
+input:not([type="checkbox"]):not([type="range"]) {
+  cursor: text;
+}
+
+/* pressed: a touch lighter than the hover shade */
+button:active,
+select:active,
+.btn:active {
+  background: #262d36;
+}
+
+/* Accent variants, driven by custom properties so a new accent is one
+   variable set. Must sit below the base rules above to win hover ties. */
+.accent-blue,
+.accent-gold,
+.accent-red {
+  border-color: var(--btn-accent);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+}
+
+.accent-blue:hover,
+.accent-gold:hover,
+.accent-red:hover {
+  background: var(--btn-bg-hover);
+  color: var(--btn-fg-hover);
+}
+
+.accent-blue:active,
+.accent-gold:active,
+.accent-red:active {
+  background: var(--btn-bg-active);
+}
+
+.accent-blue {
+  --btn-accent: #71aee5;
+  --btn-bg: #26303b;
+  --btn-fg: #9ecdf0;
+  --btn-bg-hover: #1c2530;
+  --btn-fg-hover: #c6e2fa;
+  --btn-bg-active: #243140;
+}
+
+.accent-gold {
+  --btn-accent: #d9a33f;
+  --btn-bg: #33301f;
+  --btn-fg: #e2bd6b;
+  --btn-bg-hover: #272314;
+  --btn-fg-hover: #f2d795;
+  --btn-bg-active: #332d18;
+}
+
+.accent-red {
+  --btn-accent: #e07a7a;
+  --btn-bg: #3a2626;
+  --btn-fg: #f0c0c0;
+  --btn-bg-hover: #2e1d1d;
+  --btn-fg-hover: #ffd9d9;
+  --btn-bg-active: #3b2525;
+}
+
 .btn {
   display: inline-block;
   text-decoration: none;
   padding: 0.6rem 1.4rem;
 }
 
-.pak-icon {
+.device-icon {
   display: inline-flex;
   vertical-align: -0.15em;
 }
 
-.pak-icon svg {
+.device-icon svg {
   width: 1em;
   height: 1em;
   fill: currentColor;
@@ -344,3 +393,4 @@ footer {
     columns: 1;
   }
 }
+
