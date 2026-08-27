@@ -1,10 +1,17 @@
 ---
 import Base from "../layouts/Base.astro";
+import FaqList from "../components/FaqList.astro";
+
+const faq = [
+  {q: "How does this work?", a: "I've collected all the devices protocols <a href='https://github.com/petabyt/libfuji'>I've reverse-engineered</a> along with some others, and merged them all into this app."},
+  {q: "iOS support?", a: "sorry lol"},
+  {q: "What is Fudge?", a: "5 letters that sound good together"},
+];
 ---
 
 <Base title="Fudge">
   <section class="hero">
-    <h1>Ditch big tech's dirty gadget ecosystem</h1>
+    <h1>Ditch Big Tech's Dirty Gadget Ecosystem</h1>
     <p>Connect to and control Cameras, earbuds, headphones, dashcams, and more</p>
     <div class="actions">
       <a class="btn accent-blue" href="#download">Download</a>
@@ -14,15 +21,14 @@ import Base from "../layouts/Base.astro";
 
   <section class="feature">
     <div class="wrap">
-      <div class="shots">
-        <img src="/images/2.png" alt="libpak connecting to devices">
-        <img src="/images/3.png" alt="libpak device browser">
+      <div class="shot">
+        <img src="/images/tablet-phone.png">
       </div>
       <div>
         <h2>Connect, pair, and control your gadgets</h2>
         <p>Connect to various devices through WiFi or Bluetooth</p>
         <ul>
-          <li>Mirrorless cameras</li>
+          <li>Cameras</li>
           <li>Dashcams</li>
           <li>Earbuds</li>
         </ul>
@@ -56,14 +62,33 @@ import Base from "../layouts/Base.astro";
   <section class="feature flip">
     <div class="wrap">
       <div class="shots">
-        <img src="/images/1.png">
+        <img src="/images/4.png">
         <img src="/images/5.png">
       </div>
       <div>
         <h2>Fast and responsive Android app</h2>
-        <p>Hand written, native, designed from the ground up to be responsive, as all apps should be.</p>
+        <p>Hand written, native, designed from the ground up to be responsive and modern.</p>
+        <p>Location permissions are not required by default.</p>
       </div>
     </div>
+  </section>
+
+  <section class="download" id="download">
+    <h2>Download Fudge</h2>
+    <div class="download-actions">
+      <a href="">
+        <img src="/images/GetItOnGooglePlay_Badge_Web_color_English.png" alt="Get it on Google Play" height="64">
+      </a>
+      <a href="">
+        <img src="/images/badge_obtainium.png" alt="Add to Obtainium" height="64">
+      </a>
+    </div>
+    <p class="download-note"><a href="https://github.com/petabyt/fantasyfudge/releases/tag/latest">Nightly (unstable)</a></p>
+  </section>
+
+  <section class="faq" id="faq">
+    <h2>Frequently asked questions</h2>
+    <FaqList items={faq} />
   </section>
 
   <section class="feature">
@@ -73,17 +98,9 @@ import Base from "../layouts/Base.astro";
         <img src="/images/Screenshot_20260514-224918.png">
       </div>
       <div>
-        <h2>User customizable</h2>
+        <h2>Support for more devices coming soon...</h2>
         <p>Lorem ipsum</p>
       </div>
     </div>
-  </section>
-
-  <section class="download" id="download">
-    <h2>Download</h2>
-    <p>Get the Android app.</p>
-    <a href="https://gitlab.futo.org/daniel/fantasyfudge">
-      <img src="/images/GetItOnGooglePlay_Badge_Web_color_English.png" alt="Get it on Google Play" height="64">
-    </a>
   </section>
 </Base>

@@ -51,15 +51,62 @@ nav a {
   padding: 0 0.9rem;
 }
 
-nav a svg {
+nav a svg,
+.nav-toggle svg {
   width: 24px;
   height: 24px;
   fill: currentColor;
 }
 
-nav a:hover {
+nav a:hover,
+.nav-toggle:hover {
   background: #171b21;
   color: #fff;
+}
+
+.nav-check {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+.nav-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--nav-h);
+  min-height: var(--nav-h);
+  border-left: 4px solid #14171c;
+  cursor: pointer;
+  color: #d6dae0;
+}
+
+.nav-links {
+  display: flex;
+  align-items: stretch;
+}
+
+@media (max-width: 800px) {
+  .nav-toggle {
+    display: flex;
+  }
+
+  .nav-links {
+    display: none;
+    flex-basis: 100%;
+    flex-direction: column;
+    border-top: 4px solid #14171c;
+  }
+
+  .nav-check:checked ~ .nav-links {
+    display: flex;
+  }
+
+  .nav-links a {
+    min-height: var(--nav-h);
+  }
 }
 
 .hero {
@@ -94,18 +141,42 @@ nav a:hover {
 }
 
 .download {
-  padding: 2.5rem 1.25rem;
+  padding: 4.5rem 1.25rem;
   border-top: 4px solid #14171c;
   text-align: center;
+  background: #171b21;
 }
 
 .download h2 {
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.6rem;
+  font-size: clamp(1.6rem, 3.5vw, 2.2rem);
+}
+
+.download > p {
+  margin: 0 auto;
+  max-width: 32rem;
+  color: #aab2bc;
+}
+
+.download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.75rem;
 }
 
 .download img {
   height: 64px;
   width: auto;
+  display: block;
+}
+
+.download-note {
+  margin-top: 1.25rem;
+  font-size: 0.9rem;
+  color: #8a929c;
 }
 
 .cards {
@@ -186,6 +257,8 @@ nav a:hover {
   width: 50%;
   height: auto;
 }
+
+.shot img { max-width: 50vh; }
 
 article {
   max-width: 46rem;
@@ -349,11 +422,98 @@ select:active,
   padding-left: 1.2rem;
 }
 
+.faq {
+  padding: 4rem 1.25rem;
+  border-top: 4px solid #14171c;
+}
+
+.faq h2 {
+  max-width: 46rem;
+  margin: 0 auto 1.5rem;
+  font-size: clamp(1.4rem, 3vw, 1.9rem);
+}
+
+.faq-list {
+  max-width: 46rem;
+  margin: 0 auto;
+  border: 4px solid #444;
+  background: #2d333c;
+}
+
+.faq-item + .faq-item {
+  border-top: 4px solid #14171c;
+}
+
+.faq-item summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1.1rem;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  user-select: none;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-item summary:hover {
+  background: #171b21;
+}
+
+.faq-item summary::after {
+  content: "+";
+  margin-left: auto;
+  font-weight: 700;
+  color: #8a929c;
+}
+
+.faq-item[open] summary {
+  background: #262d36;
+}
+
+.faq-item[open] summary::after {
+  content: "\2212";
+}
+
+.faq-body {
+  padding: 0 1.1rem 1.1rem;
+  border-top: 4px solid #14171c;
+  color: #aab2bc;
+}
+
+.faq-body p {
+  margin: 0.75rem 0 0;
+}
+
 footer {
-  padding: 1rem;
+  padding: 2.5rem 1.25rem 2rem;
   border-top: 4px solid #14171c;
   text-align: center;
   font-size: 0.9rem;
+}
+
+footer p {
+  margin: 0;
+}
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem 1.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.footer-links a {
+  color: #d6dae0;
+  text-decoration: none;
+}
+
+.footer-links a:hover {
+  color: #fff;
 }
 
 .tagline {

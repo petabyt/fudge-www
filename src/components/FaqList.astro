@@ -6,9 +6,11 @@ interface Props {
 const { items } = Astro.props;
 ---
 
-{items.map((item) => (
-  <details class="target-box">
-    <summary>{item.q}</summary>
-    <div class="target-info"><p>{item.a}</p></div>
-  </details>
-))}
+<div class="faq-list">
+  {items.map((item) => (
+    <details class="faq-item">
+      <summary>{item.q}</summary>
+      <div class="faq-body"><p set:html={item.a}></p></div>
+    </details>
+  ))}
+</div>

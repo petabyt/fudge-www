@@ -2,8 +2,7 @@
 // the connecting screen itself, and the unsupported-target dialog.
 
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import terminalIcon from "@material-symbols/svg-400/sharp/terminal.svg?raw";
+import { useEffect, useRef } from "preact/hooks";
 import { manifests } from "../../manifests";
 import {
     manifestTargets,
@@ -12,7 +11,6 @@ import {
 } from "../../pak/manifest";
 import { DeviceIcon } from "../deviceIcons";
 import { deviceNoun, transportName } from "../types";
-import { DebugTerminal } from "./DebugTerminal";
 
 // ---------------------------------------------------------------------------
 // Target grid: every manifest x target as a clickable card.
@@ -29,7 +27,7 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
     return (
         <div class="app-cards">
             {cards.map(({ m, t, i }) => (
-                <button
+                <div
                     key={`${m.id}:${i}`}
                     class="app-card"
                     onClick={() => onSelect(m.id, i)}
@@ -43,7 +41,7 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
                     {!webDemoRunnable(m) ? null : m.isDraft ? (
                         <em class="app-badge draft">draft</em>
                     ) : null}
-                </button>
+                </div>
             ))}
         </div>
     );
@@ -69,22 +67,22 @@ export function OptionPicker({ target, onBack, onProceed }: OptionPickerProps) {
             </p>
             <div class="app-cards">
                 {(target.setupOptions ?? []).map((o) => (
-                    <button
+                    <div
                         key={o.name}
                         class="app-card"
                         onClick={() => onProceed(o.name)}
                     >
                         <b>{o.title}</b>
                         <span class="app-muted">{transportName(o.transport)}</span>
-                    </button>
+                    </div>
                 ))}
-                <button class="app-card" onClick={() => onProceed()}>
+                <div class="app-card" onClick={() => onProceed()}>
                     <b>No setup</b>
                     <span class="app-muted">Bluetooth / USB</span>
-                </button>
+                </div>
             </div>
             <p>
-                <button onClick={onBack}>Back</button>
+                <div class="app-btn" onClick={onBack}>Back</div>
             </p>
         </>
     );
@@ -121,15 +119,12 @@ export function UnsupportedTarget({
                 onClick={(e) => e.stopPropagation()}
             >
                 <h2>
-                    {company ? `${company} ` : ""}
-                    {noun} needs the Android app
+                    Can't connect to a {company ? `${company} ` : ""} {noun} here
                 </h2>
                 <p>
-                    Dashcams like this are controlled over Wi-Fi, which browsers
-                    don't let a web page do - and their modules are JavaScript
-                    based, which the web demo can't load yet.
+                    Web browsers aren't able to connect to WiFi devices.
                 </p>
-                <p>The Fudge Android app speaks Wi-Fi directly:</p>
+                <p>The Fudge app can though:</p>
                 <a href={APP_URL}>
                     <img
                         src="/images/GetItOnGooglePlay_Badge_Web_color_English.png"
@@ -138,7 +133,7 @@ export function UnsupportedTarget({
                     />
                 </a>
                 <p>
-                    <button onClick={onClose}>Back</button>
+                    <div class="app-btn" onClick={onClose}>Back</div>
                 </p>
             </div>
         </div>
@@ -146,7 +141,7 @@ export function UnsupportedTarget({
 }
 
 // ---------------------------------------------------------------------------
-// Connecting screen: headline, progress, log console and debug terminal.
+// Connecting screen: headline, progress, and log console.
 // ---------------------------------------------------------------------------
 
 export type ConnPhase =
@@ -167,8 +162,6 @@ interface ConnectingProps {
     cancelling?: boolean;
     onCancel: () => void;
     onRetry: () => void;
-    /** A line typed into the debug terminal (goes to on_custom_command). */
-    onCommand: (line: string) => void;
 }
 
 export function Connecting({
@@ -181,10 +174,8 @@ export function Connecting({
     cancelling,
     onCancel,
     onRetry,
-    onCommand,
 }: ConnectingProps) {
     const logBoxRef = useRef<HTMLDivElement>(null);
-    const [termOpen, setTermOpen] = useState(false);
     useEffect(() => {
         logBoxRef.current?.scrollTo(0, logBoxRef.current.scrollHeight);
     }, [logs]);
@@ -202,7 +193,7 @@ export function Connecting({
             ) : phase === "picker" ? (
                 <p>
                     Browser needs a click to open the device picker.{" "}
-                    <button onClick={onRetry}>Choose device</button>
+                    <div class="app-btn" onClick={onRetry}>Choose device</div>
                 </p>
             ) : phase === "idle" ? (
                 <p class="app-muted">Ready when you are.</p>
@@ -226,31 +217,19 @@ export function Connecting({
                 {!logs.length && <span class="app-muted">— no output yet —</span>}
             </div>
             <p>
-                {phase === "idle" || phase === "failed" ? (
-                    <button
-                        class="app-icon-btn"
-                        title="Debug terminal"
-                        aria-label="Debug terminal"
-                        onClick={() => setTermOpen(true)}
-                        dangerouslySetInnerHTML={{ __html: terminalIcon }}
-                    />
-                ) : null}{" "}
                 {phase === "failed" ? (
-                    <button onClick={onRetry}>Try again</button>
+                    <div class="app-btn" onClick={onRetry}>Try again</div>
                 ) : phase === "idle" ? (
-                    <button onClick={onRetry}>Connect</button>
+                    <div class="app-btn" onClick={onRetry}>Connect</div>
                 ) : null}{" "}
-                <button onClick={onCancel} disabled={cancelling}>
+                <div
+                    class="app-btn"
+                    aria-disabled={cancelling ? "true" : undefined}
+                    onClick={cancelling ? undefined : onCancel}
+                >
                     {cancelling ? "Cancelling..." : "Cancel"}
-                </button>
+                </div>
             </p>
-            {termOpen && (
-                <DebugTerminal
-                    logs={logs}
-                    onSend={onCommand}
-                    onClose={() => setTermOpen(false)}
-                />
-            )}
         </>
     );
 }

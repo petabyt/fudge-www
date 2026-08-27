@@ -108,6 +108,7 @@ export default function App() {
     const cancelReqRef = useRef(false);
     const forceCancelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const seqRef = useRef(0);
+    const sessionLiveRef = useRef(false);
 
     const [connPhase, setConnPhase] = useState<ConnPhase>("idle");
     const [connError, setConnError] = useState<string | null>(null);
@@ -139,6 +140,21 @@ export default function App() {
             routeUrl(r)
         );
         applyRoute(r);
+    };
+
+    const replaceRoute = (r: Route): void => {
+        history.replaceState(
+            { fudgeApp: seqRef.current },
+            "",
+            routeUrl(r)
+        );
+        applyRoute(r);
+    };
+
+    const leaveToGrid = (): void => {
+        const grid: Route = { sel: {} };
+        history.replaceState({ fudgeApp: seqRef.current }, "", routeUrl(grid));
+        applyRoute(grid);
     };
 
     /** Back-like exit from the current screen. Uses real history.back() when
@@ -293,7 +309,8 @@ export default function App() {
         if (rc === 0) {
             client.switchScreen(PakScreen.NONE, PakScreen.DASHBOARD, CONNECT_JOB);
             setPercent(100);
-            pushRoute({
+            sessionLiveRef.current = true;
+            replaceRoute({
                 sel: {
                     moduleId: m.id,
                     targetIndex: Math.max(0, targets.indexOf(t)),
@@ -310,6 +327,7 @@ export default function App() {
 
     /** Kill the current worker/session and reset cancel bookkeeping. */
     const teardown = (): void => {
+        sessionLiveRef.current = false;
         runIdRef.current++;
         if (forceCancelTimer.current) {
             clearTimeout(forceCancelTimer.current);
@@ -328,9 +346,8 @@ export default function App() {
     // -- history effects -------------------------------------------------------
 
     // Browser-initiated navigation: reconcile state from the URL. Never
-    // pushes; leaving a live session cancels + tears down, landing on a
-    // connecting entry goes to the idle phase (no auto-retry), and a dead
-    // dashboard entry is rewritten to the grid.
+    // pushes; leaving a live dashboard session tears down and rewrites to
+    // the grid. Landing on a connecting entry goes idle (no auto-retry).
     useEffect(() => {
         const onPop = (): void => {
             const next = parseRoute(location.search);
@@ -344,19 +361,18 @@ export default function App() {
             if (clientRef.current && !staysInSession) {
                 if (cur.connPhase === "connecting")
                     clientRef.current.cancelJob(CONNECT_JOB);
+                const wasLive = sessionLiveRef.current;
                 teardown();
                 resetSession();
                 setLogs([]);
+                if (wasLive) {
+                    leaveToGrid();
+                    return;
+                }
             }
 
             if (next.screen === "dashboard" && !clientRef.current) {
-                const grid: Route = { sel: {} };
-                history.replaceState(
-                    { fudgeApp: seqRef.current },
-                    "",
-                    routeUrl(grid)
-                );
-                applyRoute(grid);
+                leaveToGrid();
                 return;
             }
 
@@ -372,6 +388,20 @@ export default function App() {
     // into a marked root entry, then keep their auto-connect behavior - only
     // history entries take the idle path instead.
     useEffect(() => {
+        const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+            if (!sessionLiveRef.current) return;
+            e.preventDefault();
+            e.returnValue = "";
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    }, []);
+
+    useEffect(() => {
+        if (initial.screen === "dashboard") {
+            leaveToGrid();
+            return;
+        }
         if (initial.sel.targetIndex !== undefined && !initial.screen) {
             const m = resolveTarget(initial.sel).m;
             const screen =
@@ -479,7 +509,7 @@ export default function App() {
         teardown();
         resetSession();
         setLogs([]);
-        goBack({ sel: {} });
+        leaveToGrid();
     };
 
     // Unsupported (JS) targets: the dialog is derived from the selection, not
@@ -526,7 +556,6 @@ export default function App() {
                     error={connError}
                     cancelling={cancelPending}
                     onCancel={cancelConnect}
-                    onCommand={sendCommand}
                     onRetry={() =>
                         manifest &&
                         void startConnection(manifest, target, sel.setupOption)
@@ -556,6 +585,7 @@ export default function App() {
     return (
         <div class="app-wrap">
             <h1>Choose a device</h1>
+            <p>The web-based client is still a work in progress and may not work well yet.</p>
             <TargetGrid onSelect={chooseTarget} />
         </div>
     );

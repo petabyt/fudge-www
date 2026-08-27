@@ -56,8 +56,8 @@ export function DebugTerminal({ logs, onSend, onClose }: Props) {
                             if (e.key === "Escape") onClose();
                         }}
                     />
-                    <button onClick={submit}>Run</button>
-                    <button onClick={onClose}>Close</button>
+                    <div class="app-btn" onClick={submit}>Run</div>
+                    <div class="app-btn" onClick={onClose}>Close</div>
                 </div>
             </div>
         </div>

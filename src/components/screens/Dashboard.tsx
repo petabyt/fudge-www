@@ -155,12 +155,12 @@ function WidgetView({
     switch (w.type) {
         case WidgetType.Button:
             return (
-                <button
+                <div
                     class="app-widget-btn"
                     onClick={() => onSetting(w, 1)}
                 >
                     {w.title}
-                </button>
+                </div>
             );
         case WidgetType.Boolean:
             return (
@@ -257,16 +257,16 @@ export function Dashboard({
                         pct={b.v}
                     />
                 ))}
-                <button
+                <div
                     class="app-icon-btn"
                     title="Debug terminal"
                     aria-label="Debug terminal"
                     onClick={() => setTermOpen(true)}
                     dangerouslySetInnerHTML={{ __html: terminalIcon }}
                 />
-                <button class="accent-red" onClick={onDisconnect}>
+                <div class="app-btn accent-red" onClick={onDisconnect}>
                     Disconnect
-                </button>
+                </div>
             </div>
             {dash.length ? (
                 <div class="app-widgets">

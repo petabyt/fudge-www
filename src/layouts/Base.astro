@@ -1,6 +1,7 @@
 ---
 import devicesIcon from "@material-symbols/svg-400/sharp/devices_other.svg?raw";
 import codeIcon from "@material-symbols/svg-400/sharp/code.svg?raw";
+import menuIcon from "@material-symbols/svg-400/sharp/menu.svg?raw";
 
 interface Props {
   title: string;
@@ -42,10 +43,13 @@ const canonical = new URL(Astro.url.pathname, site).href;
   <body>
     <nav>
       <a href="/" class="brand">Fudge</a>
-      <a href="/help/">Help</a>
-      <a href="/supported/"><Fragment set:html={devicesIcon} />Supported Devices</a>
-      <!--<a href="/app/">Demo</a>-->
-      <a href="https://gitlab.futo.org/daniel/fantasyfudge"><Fragment set:html={codeIcon} />Source Code</a>
+      <input type="checkbox" id="nav-menu" class="nav-check">
+      <label for="nav-menu" class="nav-toggle" aria-label="Menu"><Fragment set:html={menuIcon} /></label>
+      <div class="nav-links">
+        <a href="/supported/"><Fragment set:html={devicesIcon} />Supported Devices</a>
+        <!--<a href="/app/">Demo</a>-->
+        <a href="https://gitlab.futo.org/daniel/fantasyfudge"><Fragment set:html={codeIcon} />Source Code</a>
+      </div>
     </nav>
 
     <main>
@@ -53,7 +57,11 @@ const canonical = new URL(Astro.url.pathname, site).href;
     </main>
 
     <footer>
-      &copy; 2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a>
+      <div class="footer-links">
+        <a href="/help/">Help</a>
+        <a href="/transparency/">Transparency</a>
+      </div>
+      <p>&copy; 2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a></p>
     </footer>
   </body>
 </html>
