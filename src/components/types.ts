@@ -1,10 +1,10 @@
 /** Presentation helpers for the connection screens. The actual enums and the
- * widget shape live in src/pak (libpak.js / structs.js); this file only adds
+ * widget shape live in src/backend (libpak.js / structs.js); this file only adds
  * UI wording. */
 
-import { PakTransport } from "../pak/libpak.js";
+import { PakTransport } from "../backend/libpak.js";
 
-export type { DecodedWidget } from "../pak/structs.js";
+export type { DecodedWidget } from "../backend/structs.js";
 
 const NOUNS: Record<string, string> = {
     earbuds: "pair of earbuds",

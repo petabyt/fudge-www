@@ -1,10 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Module, PakScreen } from "../pak/runtime.js";
-import { localBridge, PAK_ERR } from "../pak/moduleBridge.js";
-import { simBackend } from "../pak/sim.js";
-import { WidgetType } from "../pak/libpak.js";
+import { Module, PakScreen } from "../backend/runtime.js";
+import { localBridge, PAK_ERR } from "../backend/moduleBridge.js";
+import { simBackend } from "../backend/sim.js";
+import { WidgetType } from "../backend/libpak.js";
 
 const WASM_URL = new URL("../../modules/dummy.wasm", import.meta.url);
 
@@ -32,6 +32,25 @@ describe("headless module flow (dummy.wasm + sim backend)", () => {
         const mod = await loadModule();
         mod.init();
         assert.equal(mod.switchScreen(PakScreen.NONE, PakScreen.DASHBOARD), 0);
+    });
+
+    it("advertises camera screens from init", async () => {
+        const mod = await loadModule("camera");
+        const screens: number[] = [];
+        mod.on("screen", ({ screen, supported }) => {
+            if (supported) screens.push(screen);
+        });
+        mod.init();
+        assert.deepEqual(
+            screens.slice().sort((a, b) => a - b),
+            [
+                PakScreen.DASHBOARD,
+                PakScreen.FILE_GALLERY,
+                PakScreen.FILE_VIEWER,
+                PakScreen.LIVEVIEW,
+                PakScreen.INTERVALOMETER,
+            ].sort((a, b) => a - b)
+        );
     });
 
     it("delivers widget events with decoded payloads", async () => {

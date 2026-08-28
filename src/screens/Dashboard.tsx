@@ -1,11 +1,11 @@
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import terminalIcon from "@material-symbols/svg-400/sharp/terminal.svg?raw";
-import { DeviceIcon } from "../deviceIcons";
-import { batteryAndroidIcon } from "../batteryIcons";
+import { DeviceIcon } from "../components/deviceIcons";
+import { batteryAndroidIcon } from "../components/batteryIcons";
 import { DebugTerminal } from "./DebugTerminal";
-import { WidgetType } from "../../pak/libpak.js";
-import { deviceNoun, type DecodedWidget } from "../types";
+import { WidgetType } from "../backend/libpak.js";
+import { deviceNoun, type DecodedWidget } from "../components/types";
 
 interface Props {
     company?: string;

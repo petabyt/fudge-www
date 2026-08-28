@@ -1,4 +1,4 @@
-/* Styles for the /app demo (connection wizard + dashboard).
+/* Styles for the /app demo (connection wizard + session).
    Loaded separately from site.css; classes use the app- prefix. */
 
 .app-wrap {
@@ -39,6 +39,14 @@
   gap: 0.75rem;
 }
 
+.app-module-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 1.25rem;
+  max-width: 24rem;
+}
+
 .app-btn,
 .app-card,
 .app-widget-btn,
@@ -52,6 +60,20 @@
   padding: 0.35rem 0.75rem;
   cursor: pointer;
   user-select: none;
+}
+
+.app-btn,
+.app-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 3rem;
+  line-height: 1;
+}
+
+.app-icon-btn {
+  width: 3rem;
+  padding: 0;
 }
 
 .app-btn:hover,
@@ -177,6 +199,77 @@
   word-break: break-word;
 }
 
+/* connected session: left screen nav + right screen container */
+.app-session {
+  display: flex;
+  width: 100%;
+  min-height: calc(100svh - var(--nav-h));
+  align-items: stretch;
+}
+
+.app-screen-nav {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 13rem;
+  border-right: 4px solid #14171c;
+  background: #2d333c;
+}
+
+.app-screen-nav-item {
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 4px solid #14171c;
+}
+
+.app-screen-nav-item:hover {
+  background: #171b21;
+  color: #fff;
+}
+
+.app-screen-nav-item.active {
+  background: #1d2127;
+  color: #fff;
+}
+
+.app-screen {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app-dash {
+  max-width: 900px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 1.25rem;
+}
+
+.app-screen-placeholder {
+  padding: 1.25rem;
+}
+
+@media (max-width: 700px) {
+  .app-session {
+    flex-direction: column;
+  }
+
+  .app-screen-nav {
+    width: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 4px solid #14171c;
+  }
+
+  .app-screen-nav-item {
+    flex-shrink: 0;
+    border-bottom: 0;
+    border-right: 4px solid #14171c;
+  }
+}
+
 /* dashboard header */
 .app-dash-head {
   display: flex;
@@ -198,7 +291,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.15rem;
+  justify-content: center;
+  gap: 0;
+  height: 3rem;
   min-width: 3.6rem;
 }
 
@@ -237,6 +332,15 @@
   height: 20px;
   fill: currentColor;
   display: block;
+}
+
+.app-widget select {
+  outline: none;
+  user-select: none;
+}
+
+.app-toggle {
+  user-select: none;
 }
 
 .app-toggle input[type="checkbox"] {

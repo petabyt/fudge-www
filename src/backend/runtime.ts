@@ -270,6 +270,24 @@ export class Module {
             return 0;
         };
         w.args_get = () => 0;
+        w.environ_sizes_get = (countPtr: number, bufSizePtr: number) => {
+            this.mem.setU32(countPtr, 0);
+            this.mem.setU32(bufSizePtr, 0);
+            return 0;
+        };
+        w.environ_get = () => 0;
+        w.clock_time_get = (_id: number, _precision: bigint, timePtr: number) => {
+            this.mem.setI64(timePtr, BigInt(Date.now()) * 1_000_000n);
+            return 0;
+        };
+        w.clock_res_get = (_id: number, resPtr: number) => {
+            this.mem.setI64(resPtr, 1_000_000n);
+            return 0;
+        };
+        w.random_get = (buf: number, len: number) => {
+            this.mem.setBytes(buf, new Uint8Array(len));
+            return 0;
+        };
         w.sched_yield = () => 0;
         w.fd_fdstat_get = () => 0;
         w.fd_close = () => 0;

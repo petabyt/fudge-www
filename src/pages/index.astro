@@ -4,7 +4,7 @@ import FaqList from "../components/FaqList.astro";
 
 const faq = [
   {q: "How does this work?", a: "I've collected all the devices protocols <a href='https://github.com/petabyt/libfuji'>I've reverse-engineered</a> along with some others, and merged them all into this app."},
-  {q: "iOS support?", a: "sorry lol"},
+  {q: "iOS support?", a: "sorry lol, go vibecode an ios port or something"},
   {q: "What is Fudge?", a: "5 letters that sound good together"},
 ];
 ---
@@ -28,9 +28,8 @@ const faq = [
         <h2>Connect, pair, and control your gadgets</h2>
         <p>Connect to various devices through WiFi or Bluetooth</p>
         <ul>
-          <li>Cameras</li>
-          <li>Dashcams</li>
-          <li>Earbuds</li>
+          <li>Fujifilm Cameras</li>
+          <li>Coming Soon: Nikon, Canon, and Sony</li>
         </ul>
         <a class="btn" href="/supported/">See supported devices</a>
       </div>
@@ -61,12 +60,11 @@ const faq = [
 
   <section class="feature flip">
     <div class="wrap">
-      <div class="shots">
-        <img src="/images/4.png">
-        <img src="/images/5.png">
+      <div class="shot">
+        <img src="/images/pixel9-xt30.jpg">
       </div>
       <div>
-        <h2>Fast and responsive Android app</h2>
+        <h2>Download photos with a beautiful interface</h2>
         <p>Hand written, native, designed from the ground up to be responsive and modern.</p>
         <p>Location permissions are not required by default.</p>
       </div>
@@ -74,6 +72,7 @@ const faq = [
   </section>
 
   <section class="download" id="download">
+<!--
     <h2>Download Fudge</h2>
     <div class="download-actions">
       <a href="">
@@ -83,7 +82,9 @@ const faq = [
         <img src="/images/badge_obtainium.png" alt="Add to Obtainium" height="64">
       </a>
     </div>
-    <p class="download-note"><a href="https://github.com/petabyt/fantasyfudge/releases/tag/latest">Nightly (unstable)</a></p>
+-->
+    <h2>Coming Soon for Android</h2>
+    <p class="download-note"><a href="https://github.com/petabyt/fantasyfudge/releases/tag/latest">Try Nightly build (unstable)</a></p>
   </section>
 
   <section class="faq" id="faq">

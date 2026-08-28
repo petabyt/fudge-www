@@ -10,5 +10,5 @@
     "types": ["vite/client"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["node_modules", "dist-cli", "dist-test", "src/tests", "src/pak/cli.ts"]
+  "exclude": ["node_modules", "dist-cli", "dist-test", "src/tests", "src/backend/cli.ts"]
 }

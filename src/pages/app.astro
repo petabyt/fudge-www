@@ -3,6 +3,10 @@ import Base from "../layouts/Base.astro";
 import App from "../components/App";
 ---
 
-<Base title="Fudge Browser Client" css={["/css/app.css"]}>
+<Base
+  title="Fudge Browser Client"
+  css={["/css/app.css"]}
+  importMap={{ "pak:runtime": "/jsapi.js", "pak:bt": "/jsapi.js" }}
+>
   <App client:only="preact" />
 </Base>

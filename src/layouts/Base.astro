@@ -13,9 +13,15 @@ interface Props {
   ogImage?: string;
   /** Extra stylesheets loaded after site.css (absolute paths). */
   css?: string[];
+  /** Bare-specifier → URL map, inlined as a <script type="importmap">.
+   *  Must land in <head> before any module scripts (used by /app/). */
+  importMap?: Record<string, string>;
 }
 
-const { title, description, keywords, ogImage, css } = Astro.props;
+const { title, description, keywords, ogImage, css, importMap } = Astro.props;
+const importMapJson = importMap
+  ? JSON.stringify({ imports: importMap })
+  : undefined;
 const site = Astro.site ?? new URL("https://fudge.fm");
 const canonical = new URL(Astro.url.pathname, site).href;
 ---
@@ -24,6 +30,7 @@ const canonical = new URL(Astro.url.pathname, site).href;
 <html lang="en-us">
   <head>
     <meta charset="utf-8">
+    {importMapJson && <script type="importmap" is:inline set:html={importMapJson} />}
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
     <title>{title}</title>
@@ -61,7 +68,7 @@ const canonical = new URL(Astro.url.pathname, site).href;
         <a href="/help/">Help</a>
         <a href="/transparency/">Transparency</a>
       </div>
-      <p>&copy; 2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a></p>
+      <p>&copy; 2023-2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a></p>
     </footer>
   </body>
 </html>

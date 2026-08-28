@@ -1,3 +1,5 @@
+import { PakTransport } from "./libpak.js";
+
 export interface PakSetupOption {
     name: string;
     title: string;
@@ -49,6 +51,7 @@ export interface PakTarget {
     setupOptions?: PakSetupOption[];
     bluetoothFilter?: PakBluetoothFilter[];
     wifiFilter?: { ssidPattern: string };
+    usbFilter?: { vid?: string; pid?: string };
 }
 
 /** One modules/<id>.json file, plus the `id` derived from its filename. */
@@ -71,6 +74,83 @@ export interface PakModuleManifest {
 export function manifestTargets(m: PakModuleManifest): PakTarget[] {
     if (m.targets?.length) return m.targets;
     return m.target ? [m.target] : [];
+}
+
+export function targetCompany(t: PakTarget, m: PakModuleManifest): string {
+    return t.company ?? t.companies?.[0] ?? m.name;
+}
+
+/** Transports this target can use, from filters and setup options. */
+export function targetTransports(t: PakTarget): number[] {
+    const s = new Set<number>();
+    if (t.bluetoothFilter?.length) s.add(PakTransport.BLUETOOTH);
+    if (t.usbFilter) s.add(PakTransport.USB);
+    if (t.wifiFilter) s.add(PakTransport.WIFI_AP);
+    for (const o of t.setupOptions ?? []) s.add(o.transport);
+    return [...s];
+}
+
+const TRANSPORT_ORDER: number[] = [
+    PakTransport.BLUETOOTH,
+    PakTransport.USB,
+    PakTransport.WIFI_AP,
+    PakTransport.USB_DEVICE_MODE,
+    PakTransport.HOST_WIFI_AP,
+    PakTransport.LOCAL_NETWORK_UDP,
+    PakTransport.INTERNET,
+];
+
+export interface TargetMember {
+    manifest: PakModuleManifest;
+    target: PakTarget;
+    index: number;
+}
+
+export interface TargetGroup {
+    company: string;
+    deviceType: string;
+    members: TargetMember[];
+}
+
+/** Collapse manifest×target rows that share a company and device type. */
+export function groupTargets(ms: PakModuleManifest[]): TargetGroup[] {
+    const map = new Map<string, TargetGroup>();
+    for (const m of ms) {
+        for (const [index, target] of manifestTargets(m).entries()) {
+            const company = targetCompany(target, m);
+            const key = `${company}\0${target.deviceType}`;
+            let g = map.get(key);
+            if (!g) {
+                g = { company, deviceType: target.deviceType, members: [] };
+                map.set(key, g);
+            }
+            g.members.push({ manifest: m, target, index });
+        }
+    }
+    return [...map.values()];
+}
+
+export function groupTransports(g: TargetGroup): number[] {
+    const s = new Set<number>();
+    for (const mem of g.members)
+        for (const tr of targetTransports(mem.target)) s.add(tr);
+    const rest = [...s].filter((t) => !TRANSPORT_ORDER.includes(t));
+    return TRANSPORT_ORDER.filter((t) => s.has(t)).concat(rest);
+}
+
+export function membersForTransport(
+    g: TargetGroup,
+    transport: number
+): TargetMember[] {
+    return g.members.filter((m) => targetTransports(m.target).includes(transport));
+}
+
+export function preferredMember(mems: TargetMember[]): TargetMember {
+    return (
+        mems.find((m) => webDemoRunnable(m.manifest) && !m.manifest.isDraft) ??
+        mems.find((m) => webDemoRunnable(m.manifest)) ??
+        mems[0]
+    );
 }
 
 /** The web demo only runs wasm (.so) modules; JS camlibs need the Android

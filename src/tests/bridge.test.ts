@@ -8,7 +8,7 @@ import {
     localBridge,
     mailboxBridge,
     type SyncOpBackend,
-} from "../pak/moduleBridge.js";
+} from "../backend/moduleBridge.js";
 
 // -- localBridge -----------------------------------------------------------
 

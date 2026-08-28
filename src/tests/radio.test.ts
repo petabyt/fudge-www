@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { radioForFilter, SPP_UUID } from "../pak/manifest.js";
+import { radioForFilter, SPP_UUID } from "../backend/manifest.js";
 
 describe("radioForFilter", () => {
     it("routes classic:true to Web Serial when available", () => {

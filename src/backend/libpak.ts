@@ -1,5 +1,5 @@
 /** Enums/constants mirrored from libpak's public C API
- * (libpak/include/*.h). Deliberately dependency-free so both src/pak
+ * (libpak/include/*.h). Deliberately dependency-free so both src/backend
  * internals and the UI bundle can share one definition. */
 
 /** enum WidgetType (libpak/include/runtime.h) */
@@ -13,11 +13,17 @@ export enum WidgetType {
     Graph,
 }
 
-/** enum PakScreen (libpak/include/runtime.h) — subset the demo drives. */
+/** enum PakScreen (libpak/include/runtime.h) */
 export const PakScreen = {
     NONE: 0,
     CONNECT: 1,
     DASHBOARD: 101,
+    FILE_GALLERY: 102,
+    FILE_VIEWER: 103,
+    GEOTAGGING: 104,
+    LIVEVIEW: 105,
+    LIVE_FEED: 106,
+    INTERVALOMETER: 107,
 } as const;
 
 /** enum PakDeviceStateFilter (libpak/include/bluetooth.h) */

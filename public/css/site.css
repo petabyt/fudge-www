@@ -250,12 +250,18 @@ nav a:hover,
 
 .shots {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
+  min-width: 0;
 }
 
 .shots img {
-  width: 50%;
+  flex: 1 1 8rem;
+  min-width: 0;
+  max-width: 100%;
+  width: auto;
   height: auto;
+  object-fit: contain;
 }
 
 .shot img { max-width: 50vh; }
@@ -540,9 +546,8 @@ footer p {
     grid-template-columns: 1fr;
   }
 
-  .shots img {
-    width: auto;
-    max-width: 100%;
+  .feature .wrap > * {
+    min-width: 0;
   }
 
   .cards {

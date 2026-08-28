@@ -1,31 +1,37 @@
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Frontend } from "../pak/frontend";
-import { PakScreen, WidgetType } from "../pak/libpak.js";
+import { Frontend } from "../backend/frontend";
+import { PakScreen, WidgetType } from "../backend/libpak.js";
 import { manifests } from "../manifests";
 import {
+    groupTargets,
     manifestTargets,
     webDemoRunnable,
     wasmBlobName,
     type PakModuleManifest,
     type PakTarget,
-} from "../pak/manifest";
+    type TargetMember,
+} from "../backend/manifest";
 import {
     Connecting,
     OptionPicker,
     TargetGrid,
+    TransportPicker,
     UnsupportedTarget,
     type ConnPhase,
-} from "./screens/Connecting";
-import { Dashboard } from "./screens/Dashboard";
+} from "../screens/Connecting";
+import { Session } from "../screens/Session";
 import type { DecodedWidget } from "./types";
 
 const base = import.meta.env.BASE_URL;
 const CONNECT_JOB = 1;
 
-type Step = "target" | "option" | "connecting" | "dashboard";
+type Step = "target" | "transport" | "option" | "connecting" | "dashboard";
 
 interface Selection {
+    company?: string;
+    deviceType?: string;
+    transport?: number;
     moduleId?: string;
     targetIndex?: number;
     setupOption?: string;
@@ -36,17 +42,19 @@ interface Selection {
  * in render whenever the selected manifest isn't web-runnable. */
 interface Route {
     sel: Selection;
-    screen?: "option" | "connecting" | "dashboard";
+    screen?: "transport" | "option" | "connecting" | "dashboard";
 }
 
 function parseRoute(search: string): Route {
     const q = new URLSearchParams(search);
-    const fallback = manifests.some((m) => m.id === "dummy")
-        ? "dummy"
-        : manifests[0]?.id;
     return {
         sel: {
-            moduleId: q.get("module") ?? fallback,
+            company: q.has("company") ? q.get("company")! : undefined,
+            deviceType: q.has("type") ? q.get("type")! : undefined,
+            transport: q.has("transport")
+                ? parseInt(q.get("transport") ?? "", 10) || undefined
+                : undefined,
+            moduleId: q.has("module") ? q.get("module")! : undefined,
             targetIndex: q.has("target")
                 ? Math.max(0, parseInt(q.get("target") ?? "0", 10) || 0)
                 : undefined,
@@ -68,14 +76,21 @@ function resolveTarget(sel: Selection): {
     return { m, t };
 }
 
-/** Screen implied by bare ?module&target URLs (no explicit screen=). */
-function inferScreen(sel: Selection): "option" | "connecting" | undefined {
-    if (sel.targetIndex === undefined) return undefined;
+/** Screen implied by bare URLs (no explicit screen=). */
+function inferScreen(
+    sel: Selection
+): "transport" | "option" | "connecting" | undefined {
+    if (sel.targetIndex === undefined)
+        return sel.company ? "transport" : undefined;
     return resolveTarget(sel).t?.setupOptions?.length ? "option" : "connecting";
 }
 
 function routeUrl(r: Route): string {
     const q = new URLSearchParams();
+    if (r.sel.company) q.set("company", r.sel.company);
+    if (r.sel.deviceType) q.set("type", r.sel.deviceType);
+    if (r.sel.transport !== undefined)
+        q.set("transport", String(r.sel.transport));
     if (r.sel.moduleId) q.set("module", r.sel.moduleId);
     if (r.sel.targetIndex !== undefined)
         q.set("target", String(r.sel.targetIndex));
@@ -86,7 +101,8 @@ function routeUrl(r: Route): string {
 }
 
 function viewStep(r: Route): Step {
-    if (r.sel.targetIndex === undefined) return "target";
+    if (r.sel.targetIndex === undefined)
+        return r.sel.company ? "transport" : "target";
     return r.screen ?? inferScreen(r.sel) ?? "connecting";
 }
 
@@ -119,6 +135,10 @@ export default function App() {
     const [widgets, setWidgets] = useState<Map<string, DecodedWidget>>(
         new Map()
     );
+    const [supportedScreens, setSupportedScreens] = useState<Set<number>>(
+        new Set()
+    );
+    const [pakScreen, setPakScreen] = useState<number>(PakScreen.DASHBOARD);
 
     /** Latest step/phase/sel for use inside the stable popstate handler. */
     const navRef = useRef({ step, connPhase, sel });
@@ -181,6 +201,8 @@ export default function App() {
     const resetSession = (): void => {
         setProps(new Map());
         setWidgets(new Map());
+        setSupportedScreens(new Set());
+        setPakScreen(PakScreen.DASHBOARD);
         setPercent(null);
         setConnError(null);
     };
@@ -205,6 +227,16 @@ export default function App() {
             case "widget": {
                 const w = payload as DecodedWidget;
                 setWidgets((prev) => new Map(prev).set(w.name, w));
+                break;
+            }
+            case "screen": {
+                const p = payload as { screen: number; supported: boolean };
+                setSupportedScreens((prev) => {
+                    const next = new Set(prev);
+                    if (p.supported) next.add(p.screen);
+                    else next.delete(p.screen);
+                    return next;
+                });
                 break;
             }
             default:
@@ -307,6 +339,7 @@ export default function App() {
         }
 
         if (rc === 0) {
+            setPakScreen(PakScreen.DASHBOARD);
             client.switchScreen(PakScreen.NONE, PakScreen.DASHBOARD, CONNECT_JOB);
             setPercent(100);
             sessionLiveRef.current = true;
@@ -422,23 +455,38 @@ export default function App() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const chooseTarget = (moduleId: string, targetIndex: number): void => {
-        const m = manifests.find((x) => x.id === moduleId)!;
-        const t = manifestTargets(m)[targetIndex];
-        const selNext: Selection = { moduleId, targetIndex };
-        const runnable = webDemoRunnable(m);
-        // Unsupported targets get no screen of their own; the render layer
-        // derives the dialog from !webDemoRunnable.
+    const chooseGroup = (company: string, deviceType: string): void => {
         pushRoute({
-            sel: selNext,
-            screen: runnable
-                ? t.setupOptions?.length
-                    ? "option"
-                    : "connecting"
-                : undefined,
+            sel: { company, deviceType },
+            screen: "transport",
         });
-        if (!runnable) return;
-        if (!t.setupOptions?.length) void startConnection(m, t);
+    };
+
+    const chooseTransport = (transport: number, member: TargetMember): void => {
+        const m = member.manifest;
+        const t = member.target;
+        const options = (t.setupOptions ?? []).filter(
+            (o) => o.transport === transport
+        );
+        const setupOption = options.length === 1 ? options[0].name : undefined;
+        const selNext: Selection = {
+            ...sel,
+            transport,
+            moduleId: m.id,
+            targetIndex: member.index,
+            setupOption,
+        };
+        const runnable = webDemoRunnable(m);
+        if (!runnable) {
+            pushRoute({ sel: selNext });
+            return;
+        }
+        if (options.length > 1) {
+            pushRoute({ sel: selNext, screen: "option" });
+            return;
+        }
+        pushRoute({ sel: selNext, screen: "connecting" });
+        void startConnection(m, t, setupOption);
     };
 
     const chooseOption = (optionName?: string): void => {
@@ -495,6 +543,14 @@ export default function App() {
         clientRef.current?.customCommand(args);
     };
 
+    const selectPakScreen = (screen: number): void => {
+        setPakScreen((prev) => {
+            if (prev === screen) return prev;
+            clientRef.current?.switchScreen(prev, screen);
+            return screen;
+        });
+    };
+
     const disconnectDevice = async (): Promise<void> => {
         const c = clientRef.current;
         if (c) {
@@ -531,13 +587,44 @@ export default function App() {
         );
     }
 
+    if (step === "transport" && sel.company && sel.deviceType) {
+        const group = groupTargets(manifests).find(
+            (g) => g.company === sel.company && g.deviceType === sel.deviceType
+        );
+        if (group) {
+            return (
+                <div class="app-wrap">
+                    <h1>{group.company}</h1>
+                    <TransportPicker
+                        group={group}
+                        onBack={() => goBack({ sel: {} })}
+                        onProceed={chooseTransport}
+                    />
+                </div>
+            );
+        }
+    }
+
     if (step === "option" && target && manifest) {
         return (
             <div class="app-wrap">
-                <h1>{manifest.name}</h1>
+                <h1>{sel.company ?? manifest.name}</h1>
                 <OptionPicker
                     target={target}
-                    onBack={() => goBack({ sel: {} })}
+                    transport={sel.transport}
+                    onBack={() =>
+                        goBack(
+                            sel.company && sel.deviceType
+                                ? {
+                                      sel: {
+                                          company: sel.company,
+                                          deviceType: sel.deviceType,
+                                      },
+                                      screen: "transport",
+                                  }
+                                : { sel: {} }
+                        )
+                    }
                     onProceed={chooseOption}
                 />
             </div>
@@ -567,18 +654,19 @@ export default function App() {
 
     if (step === "dashboard" && target) {
         return (
-            <div class="app-wrap">
-                <Dashboard
-                    company={company}
-                    deviceType={target.deviceType}
-                    props={props}
-                    widgets={[...widgets.values()]}
-                    logs={logs}
-                    onSetting={sendSetting}
-                    onCommand={sendCommand}
-                    onDisconnect={() => void disconnectDevice()}
-                />
-            </div>
+            <Session
+                company={company}
+                deviceType={target.deviceType}
+                props={props}
+                widgets={[...widgets.values()]}
+                logs={logs}
+                screens={[...supportedScreens]}
+                activeScreen={pakScreen}
+                onSelectScreen={selectPakScreen}
+                onSetting={sendSetting}
+                onCommand={sendCommand}
+                onDisconnect={() => void disconnectDevice()}
+            />
         );
     }
 
@@ -586,7 +674,7 @@ export default function App() {
         <div class="app-wrap">
             <h1>Choose a device</h1>
             <p>The web-based client is still a work in progress and may not work well yet.</p>
-            <TargetGrid onSelect={chooseTarget} />
+            <TargetGrid onSelect={chooseGroup} />
         </div>
     );
 }

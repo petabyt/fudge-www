@@ -12,25 +12,21 @@ const models = target.products ?? [];
 const faq = [
   {
     q: "Is this an official Fujifilm app?",
-    a: "No. Fudge is an independent open-source alternative to Fujifilm XApp, built on the libfuji protocol library.",
+    a: "No. Fudge and libfuji is an independent open-source effort NOT affiliated with Fujifilm in any way.",
   },
   {
-    q: "Does it work with my camera?",
-    a: "All WiFi-equipped Fujifilm X-series and GFX models are supported, including older bodies no longer supported by recent Fujifilm apps.",
-  },
-  {
-    q: "Do I need an account?",
-    a: "No accounts, subscriptions or vendor cloud services are involved.",
-  },
+    q: "What wireless features are supported?",
+    a: "Fujifilm cameras support multiple wireless connectivity methods. Modern cameras connect primarly through Bluetooth. The pairing menu can be accessed by holding the BACK/DISP button down."
+  }
 ];
 ---
 
 <Base
-  title="Fujifilm camera remote control & file transfer - Fudge"
-  description="Fudge connects to your Fujifilm X-series or GFX camera over WiFi and Bluetooth - no Fujifilm XApp, no account, no cloud. Browse, download and control straight from your device."
+  title="Fudge: An alternative to Fujifilm's Xapp and Camera Remote."
+  description="Fudge connects to your Fujifilm camera and can download photos wirelessly."
 >
   <article class="target-page">
-    <h1>Fujifilm camera support</h1>
+    <h1>Fudge: An alternative to Fujifilm's official camera apps</h1>
     <p class="tagline">Wireless tethering and remote control for Fujifilm cameras</p>
 
     <p>
@@ -39,14 +35,18 @@ const faq = [
       control straight from your device.
     </p>
 
+    <div class="shots">
+      <img src="/images/Screenshot_20260430-204144.png">
+      <img src="/images/5.png">
+    </div>
+
     <TargetActions moduleId={manifest.id} />
 
-    <h2>What it can do</h2>
+    <h2>What it can do?</h2>
     <ul>
       <li>Browse and download photos wirelessly</li>
       <li>Remote shutter and live view</li>
       <li>Change camera settings from your phone</li>
-      <li>Works on cameras dropped by newer Fujifilm apps</li>
     </ul>
 
     {models.length > 0 && (

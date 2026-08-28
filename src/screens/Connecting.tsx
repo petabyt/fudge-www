@@ -2,47 +2,71 @@
 // the connecting screen itself, and the unsupported-target dialog.
 
 import { h } from "preact";
-import { useEffect, useRef } from "preact/hooks";
-import { manifests } from "../../manifests";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { manifests } from "../manifests";
 import {
-    manifestTargets,
+    groupTargets,
+    groupTransports,
+    membersForTransport,
+    preferredMember,
     webDemoRunnable,
     type PakTarget,
-} from "../../pak/manifest";
-import { DeviceIcon } from "../deviceIcons";
-import { deviceNoun, transportName } from "../types";
+    type TargetGroup,
+    type TargetMember,
+} from "../backend/manifest";
+import { DeviceIcon } from "../components/deviceIcons";
+import { deviceNoun, transportName } from "../components/types";
 
 // ---------------------------------------------------------------------------
-// Target grid: every manifest x target as a clickable card.
+// Target grid: one card per company + device type (modules merged).
 // ---------------------------------------------------------------------------
 
 interface TargetGridProps {
-    onSelect: (moduleId: string, targetIndex: number) => void;
+    onSelect: (company: string, deviceType: string) => void;
 }
 
 export function TargetGrid({ onSelect }: TargetGridProps) {
-    const cards = manifests.flatMap((m) =>
-        manifestTargets(m).map((t, i) => ({ m, t, i }))
-    );
+    const groups = groupTargets(manifests);
     return (
         <div class="app-cards">
-            {cards.map(({ m, t, i }) => (
-                <div
-                    key={`${m.id}:${i}`}
-                    class="app-card"
-                    onClick={() => onSelect(m.id, i)}
-                >
-                    <DeviceIcon deviceType={t.deviceType} class="app-card-icon" />
-                    <b>{t.company ?? t.companies?.[0] ?? m.name}</b>
-                    <span>{t.summary ?? deviceNoun(t.deviceType)}</span>
-                    {t.products?.length ? (
-                        <small class="app-muted">{t.products.length} models</small>
-                    ) : null}
-                    {!webDemoRunnable(m) ? null : m.isDraft ? (
-                        <em class="app-badge draft">draft</em>
-                    ) : null}
-                </div>
-            ))}
+            {groups.map((g) => {
+                const products = [
+                    ...new Set(
+                        g.members.flatMap((m) => m.target.products ?? [])
+                    ),
+                ];
+                const summary =
+                    g.members.map((m) => m.target.summary).find(Boolean) ??
+                    deviceNoun(g.deviceType);
+                const unavailable = g.members.every(
+                    (m) => !webDemoRunnable(m.manifest)
+                );
+                const draft = g.members.some((m) => m.manifest.isDraft);
+                return (
+                    <div
+                        key={`${g.company}:${g.deviceType}`}
+                        class="app-card"
+                        onClick={() => onSelect(g.company, g.deviceType)}
+                    >
+                        <DeviceIcon
+                            deviceType={g.deviceType}
+                            class="app-card-icon"
+                        />
+                        <b>{g.company}</b>
+                        <span>{summary}</span>
+                        {products.length ? (
+                            <small class="app-muted">
+                                {products.length} models
+                            </small>
+                        ) : null}
+                        {unavailable ? (
+                            <em class="app-badge draft">unavailable</em>
+                        ) : draft ? (
+                            <em class="app-badge draft">draft</em>
+                        ) : null}
+                    </div>
+                );
+            })}
         </div>
     );
 }
@@ -53,11 +77,21 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
 
 interface OptionPickerProps {
     target: PakTarget;
+    /** When set, only setup options for this transport are shown. */
+    transport?: number;
     onBack: () => void;
     onProceed: (optionName?: string) => void;
 }
 
-export function OptionPicker({ target, onBack, onProceed }: OptionPickerProps) {
+export function OptionPicker({
+    target,
+    transport,
+    onBack,
+    onProceed,
+}: OptionPickerProps) {
+    const opts = (target.setupOptions ?? []).filter(
+        (o) => transport === undefined || o.transport === transport
+    );
     return (
         <>
             <h2>How is it connected?</h2>
@@ -66,7 +100,7 @@ export function OptionPicker({ target, onBack, onProceed }: OptionPickerProps) {
                 {target.company ? ` by ${target.company}` : ""}.
             </p>
             <div class="app-cards">
-                {(target.setupOptions ?? []).map((o) => (
+                {opts.map((o) => (
                     <div
                         key={o.name}
                         class="app-card"
@@ -76,11 +110,86 @@ export function OptionPicker({ target, onBack, onProceed }: OptionPickerProps) {
                         <span class="app-muted">{transportName(o.transport)}</span>
                     </div>
                 ))}
-                <div class="app-card" onClick={() => onProceed()}>
-                    <b>No setup</b>
-                    <span class="app-muted">Bluetooth / USB</span>
-                </div>
+                {transport === undefined && (
+                    <div class="app-card" onClick={() => onProceed()}>
+                        <b>No setup</b>
+                        <span class="app-muted">Bluetooth / USB</span>
+                    </div>
+                )}
             </div>
+            <p>
+                <div class="app-btn" onClick={onBack}>Back</div>
+            </p>
+        </>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Transport picker: Bluetooth / USB / Wi-Fi for a merged company group.
+// ---------------------------------------------------------------------------
+
+interface TransportPickerProps {
+    group: TargetGroup;
+    onBack: () => void;
+    onProceed: (transport: number, member: TargetMember) => void;
+}
+
+export function TransportPicker({
+    group,
+    onBack,
+    onProceed,
+}: TransportPickerProps) {
+    const transports = groupTransports(group);
+    const overlap = transports.some(
+        (tr) => membersForTransport(group, tr).length > 1
+    );
+    const modules = [
+        ...new Map(
+            group.members.map((m) => [m.manifest.id, m.manifest])
+        ).values(),
+    ];
+    const [moduleId, setModuleId] = useState(
+        () => preferredMember(group.members).manifest.id
+    );
+    return (
+        <>
+            <h2>How is it connected?</h2>
+            <p class="app-muted">
+                Pick the transport for your {deviceNoun(group.deviceType)}
+                {group.company ? ` by ${group.company}` : ""}.
+            </p>
+            <div class="app-cards">
+                {transports.map((tr) => (
+                    <div
+                        key={tr}
+                        class="app-card"
+                        onClick={() => {
+                            const mems = membersForTransport(group, tr);
+                            const picked =
+                                mems.find((m) => m.manifest.id === moduleId) ??
+                                preferredMember(mems);
+                            onProceed(tr, picked);
+                        }}
+                    >
+                        <b>{transportName(tr)}</b>
+                    </div>
+                ))}
+            </div>
+            {overlap && (
+                <label class="app-module-pick">
+                    <span class="app-muted">Module</span>
+                    <select
+                        value={moduleId}
+                        onChange={(e) => setModuleId(e.currentTarget.value)}
+                    >
+                        {modules.map((m) => (
+                            <option key={m.id} value={m.id}>
+                                {m.name}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            )}
             <p>
                 <div class="app-btn" onClick={onBack}>Back</div>
             </p>

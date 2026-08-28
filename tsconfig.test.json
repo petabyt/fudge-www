@@ -4,6 +4,6 @@
     "rootDir": "./src",
     "outDir": "./dist-test"
   },
-  "include": ["src/pak/**/*.ts", "src/tests/**/*.ts"],
-  "exclude": ["node_modules", "dist-cli", "dist-test", "src/pak/frontend.ts", "src/pak/moduleWorker.ts"]
+  "include": ["src/backend/**/*.ts", "src/tests/**/*.ts"],
+  "exclude": ["node_modules", "dist-cli", "dist-test", "src/backend/frontend.ts", "src/backend/moduleWorker.ts"]
 }

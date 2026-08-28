@@ -85,6 +85,38 @@ function pakModules(): Plugin {
     };
 }
 
+const JSAPI_FILE = fileURLToPath(new URL("./src/backend/jsapi.ts", import.meta.url));
+
+/** Serves src/backend/jsapi.ts at /jsapi.js and resolves pak:runtime / pak:bt to it. */
+function pakJsapi(): Plugin {
+    return {
+        name: "pak-jsapi",
+        resolveId(id) {
+            if (id === "pak:runtime" || id === "pak:bt") return JSAPI_FILE;
+        },
+        configureServer(server) {
+            server.middlewares.use(async (req, res, next) => {
+                if (req.url?.split("?")[0] !== "/jsapi.js") return next();
+                const result = await server.transformRequest("/src/backend/jsapi.ts");
+                if (!result) {
+                    res.statusCode = 500;
+                    return res.end("jsapi transform failed");
+                }
+                res.setHeader("Content-Type", "text/javascript");
+                res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+                res.end(result.code);
+            });
+        },
+        buildStart() {
+            this.emitFile({
+                type: "chunk",
+                id: JSAPI_FILE,
+                fileName: "jsapi.js",
+            });
+        },
+    };
+}
+
 function crossOriginIsolation(): Plugin {
     return {
         name: "pak-coop-coep",
@@ -102,6 +134,6 @@ export default defineConfig({
     site: "https://fudge.fm",
     integrations: [preact()],
     vite: {
-        plugins: [crossOriginIsolation(), pakManifests(), pakModules()],
+        plugins: [crossOriginIsolation(), pakManifests(), pakModules(), pakJsapi()],
     },
 });

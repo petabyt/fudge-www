@@ -9,9 +9,10 @@ Structure:
 - src/pages/: index.astro (home), help.md (markdown via Page.astro), app.astro (libpak module loader
   island, client:only="preact" — App touches window during render so it cannot be SSR'd), supported.astro
 - src/layouts/: Base.astro (m.css nav/footer shell; nav is hardcoded here), Page.astro (article wrapper)
-- src/components/App.tsx: demo UI (Preact) — a 4-step connection wizard
-  (screens/ subdir: TargetGrid, OptionPicker, Connecting, UnsupportedTarget all in Connecting.tsx;
-  Dashboard separate). Module manifests come in
+- src/components/App.tsx: demo UI (Preact) — connection wizard
+  (target grid grouped by company+deviceType, then transport picker with a
+  module combobox when several modules share a transport, then optional setup
+  options, connecting, dashboard). Screens live in src/screens/. Module manifests come in
   compile-time (see below), no runtime JSON fetch. URL params: ?module=<manifest id> (default dummy),
   optional ?target=<index>, ?option=<setup option>, plus ?screen=<option|connecting|dashboard> so every
   step is a real history entry — forward transitions pushState, Back/Cancel/Disconnect use history.back()
@@ -22,10 +23,10 @@ Structure:
   lands host-side), then worker runs on_try_connect via the "connect" command; success triggers
   switchScreen(NONE, DASHBOARD). Dashboard: header props (name/batteries/firmware), masonry widget grid,
   interactive widgets ride setSetting -> on_setting_changed; graph points decoded worker-side.
-- src/pak/: shared core.
+- src/backend/: shared core.
   - libpak.ts: dependency-free enums/constants mirrored from libpak/include/*.h
     (WidgetType, PakScreen, PakTransport) — the single definition shared by
-    src/pak internals and the UI bundle.
+    src/backend internals and the UI bundle.
   - frontend.ts: Frontend class (main thread). Spawns moduleWorker, creates one MessageChannel +
     SharedArrayBuffer per session (both transferred in the init message), hosts the BtHost, forwards
     grants/events, terminate() releases radios. Replaces the old PakClient/pakHost.ts.
@@ -109,12 +110,12 @@ Commands:
   semantics and the headless module flow against sim.ts.
 - npm run typecheck (web, tsconfig.json) / typecheck:node (tsconfig.node.json)
 
-Dual tsconfigs mirror browser/node split (tsconfig.json covers everything except src/pak/cli.ts and
-src/tests; tsconfig.node.json compiles src/pak to dist-cli/ excluding frontend.ts/moduleWorker.ts which need DOM
-worker globals; rootDir pinned to src/pak — tsconfig.test.json widens it to src so tests build into
-dist-test/{pak,tests}/). Node side is ESM ("type": "module"): relative imports
+Dual tsconfigs mirror browser/node split (tsconfig.json covers everything except src/backend/cli.ts and
+src/tests; tsconfig.node.json compiles src/backend to dist-cli/ excluding frontend.ts/moduleWorker.ts which need DOM
+worker globals; rootDir pinned to src/backend — tsconfig.test.json widens it to src so tests build into
+dist-test/{backend,tests}/). Node side is ESM ("type": "module"): relative imports
 compiled by tsconfig.node.json must use explicit .js extensions (Vite resolves those fine too, so just
-always use them in src/pak/). cli.ts resolves ../modules relative to its own file, not CWD.
+always use them in src/backend/). cli.ts resolves ../modules relative to its own file, not CWD.
 
 Bluetooth limitations (web platform):
 - No scan/enumeration without user gesture: devices exist only after "Connect device"; BONDED filter =
