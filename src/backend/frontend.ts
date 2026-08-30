@@ -5,8 +5,13 @@ import type {
     WorkerToMain,
 } from "./moduleWorker.js";
 import { SAB_SIZE } from "./moduleBridge.js";
-import { BtHost } from "./btHost.js";
-import { radioForFilter, normUuid } from "./manifest.js";
+import { BtHost, type BtGrant } from "./btHost.js";
+import { parseBluezDump } from "./advdump.js";
+import {
+    radioForFilter,
+    normUuid,
+    type PakBluetoothFilter,
+} from "./manifest.js";
 
 export type PakEventHandler = (name: string, payload: unknown) => void;
 
@@ -75,28 +80,76 @@ export class Frontend {
     }
 
     /**
-     * Open a device picker for the given filter info. Classic-only targets
-     * (SPP/RFCOMM, or filter.classic) route to the Web Serial picker;
-     * everything else to Web Bluetooth. Returns the granted device id.
+     * Open a device picker for the target's bluetooth filter list (shape is
+     * preserved so OR filters / mfgData mapping happen host-side). Classic
+     * targets (SPP/RFCOMM, or filter.classic) route to Web Serial; everything
+     * else to Web Bluetooth. opts.acceptAllDevices only affects the BLE
+     * picker - Chrome hides RFCOMM ports without serial filters, so the
+     * classic path keeps its own. Returns the granted device id.
      */
     async connectBluetooth(
-        serviceUuids: string[],
-        namePrefixes: string[] = [],
-        opts: { classic?: boolean } = {}
-    ): Promise<string> {
+        filters: PakBluetoothFilter[],
+        usedGattServiceUuids: string[] = [],
+        opts: { acceptAllDevices?: boolean } = {}
+    ): Promise<BtGrant> {
         if (!this.host) throw new Error("bridge unavailable (no cross-origin isolation)");
-        const ids = serviceUuids.map(normUuid);
+        const uuids = filters.flatMap((f) => f.serviceUuids ?? []).map(normUuid);
         const hasBle = !!(navigator as any).bluetooth;
         const hasSerial = !!(navigator as any).serial;
         const radio = radioForFilter({
-            serviceUuids: ids,
-            classic: opts.classic,
+            serviceUuids: uuids,
+            classic: filters.some((f) => f.classic),
             hasBle,
             hasSerial,
         });
-        if (radio === "classic") return await this.host.grantClassic(ids);
-        if (radio === "ble") return await this.host.grantBle(ids, namePrefixes);
+        if (radio === "classic") return await this.host.grantClassic([...new Set(uuids)]);
+        if (radio === "ble")
+            return await this.host.grantBle(filters, usedGattServiceUuids, opts);
         throw new Error("neither Web Bluetooth nor Web Serial is available");
+    }
+
+    /**
+     * Saved-device reconnect: pick up the previously granted device without
+     * any picker (navigator.bluetooth.getDevices). Throws "not granted" when
+     * the saved device is no longer in the origin's grant set — callers fall
+     * back to connectBluetooth's normal flow.
+     */
+    async reconnectBluetooth(deviceId: string): Promise<BtGrant> {
+        if (!this.host) throw new Error("bridge unavailable (no cross-origin isolation)");
+        return this.host.reconnectBle(deviceId);
+    }
+
+    /**
+     * Parse a pasted BlueZ GetManagedObjects dump and feed it to the granted
+     * device as if it were an advertisement. Throws readable errors for bad
+     * or ambiguous pastes (shown to the user by the dump dialog). Returns the
+     * normalized advertised UUIDs plus the device's Bonded / Connected state
+     * and whether manufacturer data was present.
+     */
+    provideAdvertisementDump(deviceId: string, text: string): {
+        advUuids: string[];
+        bonded: boolean;
+        connected: boolean;
+        hasMfr: boolean;
+    } {
+        if (!this.host) throw new Error("bridge unavailable (no cross-origin isolation)");
+        const dump = parseBluezDump(text, this.host.deviceName(deviceId));
+        return this.host.ingestAdvDump(deviceId, dump);
+    }
+
+    /**
+     * Connect (if needed) and list the granted device's discovered service
+     * UUIDs (allowed set only). Unencrypted - safe before OS bonding.
+     */
+    async listServices(deviceId: string): Promise<string[]> {
+        if (!this.host) throw new Error("bridge unavailable (no cross-origin isolation)");
+        return this.host.listServices(deviceId);
+    }
+
+    /** Drop the GATT link and cached state for the device. */
+    disconnectGatt(deviceId: string): void {
+        if (!this.host) throw new Error("bridge unavailable (no cross-origin isolation)");
+        this.host.disconnectGatt(deviceId);
     }
 
     onEvent(handler: PakEventHandler): () => void {
@@ -112,9 +165,14 @@ export class Frontend {
     /**
      * Runs tryConnectBluetooth -> findConnection inside the worker. Call only
      * after the radio grant has been made (picker resolved), so the module
-     * sees the granted device. Resolves with the final rc.
+     * sees the granted device. `saved` carries a previously persisted record;
+     * its aux blob (pairing token) rides into the module's PakSavedConnection.
+     * Resolves with the final rc.
      */
-    connect(job: number): Promise<number> {
+    connect(
+        job: number,
+        saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null }
+    ): Promise<number> {
         return new Promise((resolve) => {
             const off = this.onEvent((name, payload) => {
                 if (name === "connect") {
@@ -122,7 +180,18 @@ export class Frontend {
                     resolve((payload as { job: number; rc: number }).rc);
                 }
             });
-            const msg: WorkerCommandMessage = { type: "command", cmd: "connect", job };
+            const msg: WorkerCommandMessage = {
+                type: "command",
+                cmd: "connect",
+                job,
+                saved: saved
+                    ? {
+                          uniqueId: saved.uniqueId,
+                          name: saved.name,
+                          aux: saved.aux ? [...saved.aux] : undefined,
+                      }
+                    : undefined,
+            };
             this.worker.postMessage(msg);
         });
     }

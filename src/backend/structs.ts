@@ -155,6 +155,9 @@ export class PakModule {
 
     static readonly size = 80;
     static readonly align = 4;
+    /** Offset of `struct PakBt *bt` — the runtime keeps one context alive
+     * there for the session (NimBLE glue null-checks it before pak_bt_*). */
+    static readonly btOffset = 4;
 
     static read(mem: MemIO, ptr: number): PakModule {
         const m = new PakModule();
@@ -391,6 +394,24 @@ export class PakSavedConnection {
         w.setU32(v.name);
         w.setU32(v.aux_data);
         w.setU32(v.aux_data_length);
+    }
+
+    /** Pointers resolved through linear memory; aux copied out (or null). */
+    static read(mem: MemIO, ptr: number): {
+        uniqueId: string;
+        name: string;
+        aux: Uint8Array | null;
+    } {
+        const r = new Reader(mem, ptr);
+        const uniqueIdPtr = r.u32();
+        const namePtr = r.u32();
+        const auxPtr = r.u32();
+        const auxLen = r.u32();
+        return {
+            uniqueId: uniqueIdPtr ? mem.cstring(uniqueIdPtr) : "",
+            name: namePtr ? mem.cstring(namePtr) : "",
+            aux: auxPtr && auxLen ? mem.bytes(auxPtr, auxLen) : null,
+        };
     }
 }
 

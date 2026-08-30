@@ -145,7 +145,7 @@ function GraphView({ g }: { g: NonNullable<DecodedWidget["graph"]> }) {
     );
 }
 
-function WidgetView({
+export function WidgetView({
     w,
     onSetting,
 }: {

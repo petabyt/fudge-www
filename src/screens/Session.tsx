@@ -1,6 +1,7 @@
 import { h } from "preact";
 import { PakScreen } from "../backend/libpak.js";
 import { Dashboard } from "./Dashboard";
+import { Intervalometer } from "./Intervalometer";
 import type { DecodedWidget } from "../components/types";
 
 const NAV = [
@@ -23,6 +24,7 @@ interface Props {
     onSelectScreen: (screen: number) => void;
     onSetting: (w: DecodedWidget, value: number | string) => void;
     onCommand: (line: string) => void;
+    onCustomCommand: (args: string[]) => void;
     onDisconnect: () => void;
 }
 
@@ -55,6 +57,10 @@ export function Session({
                 {activeScreen === PakScreen.DASHBOARD ? (
                     <div class="app-dash">
                         <Dashboard {...dash} />
+                    </div>
+                ) : activeScreen === PakScreen.INTERVALOMETER ? (
+                    <div class="app-dash">
+                        <Intervalometer onCustomCommand={dash.onCustomCommand} />
                     </div>
                 ) : (
                     <div class="app-screen-placeholder">

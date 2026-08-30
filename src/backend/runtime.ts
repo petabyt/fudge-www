@@ -66,6 +66,9 @@ interface Exports {
 export interface ModuleOptions {
     /** Value returned by pak_rt_get_setup_option ("camera"|"slow"|"tethered"|...). */
     setupOption?: string;
+    /** Value returned by pak_rt_get_client_name (e.g. "Brave (Chromium 152,
+     * Linux x86_64)"). Defaults to a generic name. */
+    clientName?: string;
     /** Host-call bridge (main thread agent or local backend). Absent => bt/usb calls degrade. */
     bridge?: ModuleBridge | null;
     /** Raw stdout/stderr sink from wasi fd_write. */
@@ -89,6 +92,7 @@ export class Module {
     private listeners: { [E in EventName]?: ((p: ModuleEvents[E]) => void)[] } = {};
     private cancelledJobs = new Set<number>();
     private setupOptionPtr = 0;
+    private clientNamePtr = 0;
     private heapEnd = 0;
     private freeList: { ptr: number; size: number }[] = [];
     private allocSize = new Map<number, number>();
@@ -160,7 +164,13 @@ export class Module {
         e.pak_debug_log = (mod: number, fmt: number, argsPtr: number) => {
             this.emit("log", { source: "debug", text: vlog(fmt, argsPtr) });
         };
+        e.pak_verbose_log = (mod: number, fmt: number, argsPtr: number) => {
+            this.emit("log", { source: "debug", text: vlog(fmt, argsPtr) });
+        };
         e.pak_global_log = (fmt: number, argsPtr: number) => {
+            this.emit("log", { source: "global", text: vlog(fmt, argsPtr) });
+        };
+        e.pak_error = (fmt: number, argsPtr: number) => {
             this.emit("log", { source: "global", text: vlog(fmt, argsPtr) });
         };
         e.pak_rt_set_session_property = (mod: number, key: number, val: number) => {
@@ -174,6 +184,32 @@ export class Module {
             return 0;
         };
         e.pak_rt_get_setup_option = () => this.setupOptionPtr;
+        e.pak_rt_get_client_name = (): number => {
+            if (!this.clientNamePtr) {
+                this.clientNamePtr = this.allocString(
+                    this.opts.clientName ?? "fudge web client"
+                );
+            }
+            return this.clientNamePtr;
+        };
+        e.pak_rt_save_session_signature = (mod: number, info: number): number => {
+            if (!info) return PAK_ERR.NON_FATAL;
+            const { uniqueId, name, aux } = PakSavedConnection.read(this.mem, info);
+            this.emit("saveDevice", { uniqueId, name, aux });
+            return 0;
+        };
+        // No download progress UI (gallery lives in the Android app): no-op.
+        e.pak_rt_set_download_stats = (
+            _mod: number,
+            _job: number,
+            _time: number,
+            _nBytes: number
+        ): number => 0;
+        // WiFi is bridge/Android territory; the web runtime never has an AP
+        // connection, so the wifi host-calls degrade to UNSUPPORTED.
+        e.pak_wifi_unref_adapter = (): number => 0;
+        e.pak_wifi_bind_socket_to_adapter = (): number => PAK_ERR.UNSUPPORTED;
+        e.pak_rt_add_wifi_connection = (): number => PAK_ERR.UNSUPPORTED;
         e.pak_rt_set_screen_supported = (mod: number, screen: number, v: number) => {
             this.emit("screen", { screen, supported: !!v });
             return 0;
@@ -342,6 +378,30 @@ export class Module {
             throw new WasmExitError(code);
         };
 
+        // Socket shims: modules built against toolchain/shim_sockets.h import
+        // the POSIX socket wrappers as env.* functions, and wasi-libc's
+        // socket extension surfaces as sock_*. No sockets exist in this
+        // runtime (networking is bridge-based), so every call fails cleanly:
+        // env wrappers return -1 (POSIX failure), sock_*/fd_read return
+        // errno 58 (__WASI_ERRNO_NOSYS). fd_prestat_* return 8 (BADF) to
+        // terminate libc's preopen scan; fd_fdstat_set_flags is a benign
+        // success (libc calls it opportunistically).
+        e.socket = () => -1;
+        e.setsockopt = () => -1;
+        e.bind = () => -1;
+        e.listen = () => -1;
+        e.connect = () => -1;
+        e.getsockname = () => -1;
+        e.recvfrom = () => -1;
+        e.sendto = () => -1;
+        w.sock_accept = () => 58;
+        w.sock_recv = () => 58;
+        w.sock_send = () => 58;
+        w.fd_read = () => 58;
+        w.fd_fdstat_set_flags = () => 0;
+        w.fd_prestat_get = () => 8;
+        w.fd_prestat_dir_name = () => 8;
+
         const compiled = new WebAssembly.Module(bytes as Uint8Array<ArrayBuffer>);
         const inst = new WebAssembly.Instance(compiled, imports);
         this.exports = inst.exports as Exports;
@@ -367,6 +427,11 @@ export class Module {
         this.modPtr = this.alloc(PakModule.size, PakModule.align);
         const rc = this.exports.get_module(this.modPtr);
         if (rc !== 0) throw new Error(`get_module() returned ${rc}`);
+
+        // mod->bt: the NimBLE glue null-checks it before every pak_bt_* call,
+        // so keep one bt context alive for the whole session.
+        const btCtx = this.btEnv?.pak_bt_get_context() as number | undefined;
+        if (btCtx) this.mem.setU32(this.modPtr + PakModule.btOffset, btCtx);
 
         const mod = PakModule.read(this.mem, this.modPtr);
         for (const [name, fnIdx] of Object.entries(mod)) {
@@ -462,7 +527,11 @@ export class Module {
      * first candidate to on_try_connect_bluetooth. Ownership of the accepted
      * PakBtDevice transfers to the module (it unrefs on disconnect).
      */
-    tryConnectBluetooth(job = 1, filter = 0): number {
+    tryConnectBluetooth(
+        job = 1,
+        filter = 0,
+        saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null }
+    ): number {
         const bt = this.btEnv;
         if (!bt) return PAK_ERR.UNSUPPORTED;
         const ctx = bt.pak_bt_get_context() as number;
@@ -477,7 +546,7 @@ export class Module {
                 for (let i = 0; i < n; i++) {
                     const dev = bt.pak_bt_get_device(ctx, adapter, i, filter) as number;
                     if (!dev) continue;
-                    const savedPtr = this.buildSavedConnection(dev);
+                    const savedPtr = this.buildSavedConnection(dev, saved);
                     const rc = this.callFn(
                         "on_try_connect_bluetooth",
                         this.modPtr,
@@ -498,16 +567,24 @@ export class Module {
         }
     }
 
-    private buildSavedConnection(devPtr: number): number {
+    private buildSavedConnection(
+        devPtr: number,
+        saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null }
+    ): number {
         const dev = PakBtDevice.read(this.mem, devPtr);
-        const uniqueId = this.allocString(dev.mac_address || dev.name || "unknown");
-        const name = this.allocString(dev.name || "device");
+        const uniqueId = this.allocString(
+            saved?.uniqueId || dev.mac_address || dev.name || "unknown"
+        );
+        const name = this.allocString(saved?.name || dev.name || "device");
+        const aux = saved?.aux;
+        const auxPtr = aux?.length ? this.alloc(aux.length, 1) : 0;
+        if (aux?.length) this.mem.setBytes(auxPtr, aux);
         const p = this.alloc(PakSavedConnection.size, PakSavedConnection.align);
         PakSavedConnection.write(this.mem, p, {
             unique_id: uniqueId,
             name,
-            aux_data: 0,
-            aux_data_length: 0,
+            aux_data: auxPtr,
+            aux_data_length: aux?.length ?? 0,
         });
         return p;
     }
@@ -518,6 +595,13 @@ export class Module {
 
     free_module(): number {
         return this.callFn("free", this.modPtr);
+    }
+
+    /** Whether the module filled in a named PakModule callback (callFn
+     * returns 0 for NULL handlers, so this is the only way to tell
+     * "unimplemented" from "returned 0"). */
+    hasCallback(name: string): boolean {
+        return !!this.fns[name];
     }
 
     runTest(job = 0): number {
@@ -624,6 +708,8 @@ export interface ModuleEvents {
     fileMetadata: { index: number; storage: string; path: string } & Record<string, unknown>;
     fileChunk: { index: number; offset: number; total: number; bytes: Uint8Array; done: boolean };
     fileThumbnail: { index: number; bytes: Uint8Array };
+    /** pak_rt_save_session_signature: persist this device for quick reconnect. */
+    saveDevice: { uniqueId: string; name: string; aux: Uint8Array | null };
     stdout: { fd: number; text: string };
 }
 

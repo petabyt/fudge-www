@@ -1,20 +1,18 @@
-// Pre-session screens of the demo wizard: target grid, setup-option picker,
+// Pre-session screens of the demo wizard: target grid, setup picker,
 // the connecting screen itself, and the unsupported-target dialog.
 
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { manifests } from "../manifests";
 import {
+    groupChoices,
     groupTargets,
-    groupTransports,
-    membersForTransport,
-    preferredMember,
+    targetTransports,
     webDemoRunnable,
-    type PakTarget,
+    type SetupChoice,
     type TargetGroup,
-    type TargetMember,
 } from "../backend/manifest";
-import { DeviceIcon } from "../components/deviceIcons";
+import { DeviceIcon, TransportIcon } from "../components/deviceIcons";
 import { deviceNoun, transportName } from "../components/types";
 
 // ---------------------------------------------------------------------------
@@ -38,6 +36,13 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
                 const summary =
                     g.members.map((m) => m.target.summary).find(Boolean) ??
                     deviceNoun(g.deviceType);
+                const transports = [
+                    ...new Set(
+                        g.members.flatMap((m) =>
+                            targetTransports(m.target)
+                        )
+                    ),
+                ];
                 const unavailable = g.members.every(
                     (m) => !webDemoRunnable(m.manifest)
                 );
@@ -54,6 +59,18 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
                         />
                         <b>{g.company}</b>
                         <span>{summary}</span>
+                        {transports.length ? (
+                            <div class="app-card-ticons">
+                                {transports.map((t) => (
+                                    <span key={t} title={transportName(t)}>
+                                        <TransportIcon
+                                            transport={t}
+                                            class="app-card-ticon"
+                                        />
+                                    </span>
+                                ))}
+                            </div>
+                        ) : null}
                         {products.length ? (
                             <small class="app-muted">
                                 {products.length} models
@@ -72,127 +89,43 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
 }
 
 // ---------------------------------------------------------------------------
-// Setup-option picker.
+// Setup picker: transports and setup options for a merged company group.
 // ---------------------------------------------------------------------------
 
-interface OptionPickerProps {
-    target: PakTarget;
-    /** When set, only setup options for this transport are shown. */
-    transport?: number;
-    onBack: () => void;
-    onProceed: (optionName?: string) => void;
-}
-
-export function OptionPicker({
-    target,
-    transport,
-    onBack,
-    onProceed,
-}: OptionPickerProps) {
-    const opts = (target.setupOptions ?? []).filter(
-        (o) => transport === undefined || o.transport === transport
-    );
-    return (
-        <>
-            <h2>How is it connected?</h2>
-            <p class="app-muted">
-                Pick the setup for your {deviceNoun(target.deviceType)}
-                {target.company ? ` by ${target.company}` : ""}.
-            </p>
-            <div class="app-cards">
-                {opts.map((o) => (
-                    <div
-                        key={o.name}
-                        class="app-card"
-                        onClick={() => onProceed(o.name)}
-                    >
-                        <b>{o.title}</b>
-                        <span class="app-muted">{transportName(o.transport)}</span>
-                    </div>
-                ))}
-                {transport === undefined && (
-                    <div class="app-card" onClick={() => onProceed()}>
-                        <b>No setup</b>
-                        <span class="app-muted">Bluetooth / USB</span>
-                    </div>
-                )}
-            </div>
-            <p>
-                <div class="app-btn" onClick={onBack}>Back</div>
-            </p>
-        </>
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Transport picker: Bluetooth / USB / Wi-Fi for a merged company group.
-// ---------------------------------------------------------------------------
-
-interface TransportPickerProps {
+interface SetupPickerProps {
     group: TargetGroup;
     onBack: () => void;
-    onProceed: (transport: number, member: TargetMember) => void;
+    onProceed: (choice: SetupChoice) => void;
 }
 
-export function TransportPicker({
-    group,
-    onBack,
-    onProceed,
-}: TransportPickerProps) {
-    const transports = groupTransports(group);
-    const overlap = transports.some(
-        (tr) => membersForTransport(group, tr).length > 1
-    );
-    const modules = [
-        ...new Map(
-            group.members.map((m) => [m.manifest.id, m.manifest])
-        ).values(),
-    ];
-    const [moduleId, setModuleId] = useState(
-        () => preferredMember(group.members).manifest.id
-    );
+export function SetupPicker({ group, onBack, onProceed }: SetupPickerProps) {
+    const choices = groupChoices(group);
     return (
         <>
-            <h2>How is it connected?</h2>
             <p class="app-muted">
-                Pick the transport for your {deviceNoun(group.deviceType)}
-                {group.company ? ` by ${group.company}` : ""}.
+                Choose an option to connect to your {group.company} {deviceNoun(group.deviceType)}.
             </p>
-            <div class="app-cards">
-                {transports.map((tr) => (
+            <div class="app-cards setup">
+                {choices.map((c) => (
                     <div
-                        key={tr}
+                        key={`${c.member.manifest.id}:${c.transport}:${c.option?.name ?? ""}`}
                         class="app-card"
-                        onClick={() => {
-                            const mems = membersForTransport(group, tr);
-                            const picked =
-                                mems.find((m) => m.manifest.id === moduleId) ??
-                                preferredMember(mems);
-                            onProceed(tr, picked);
-                        }}
+                        onClick={() => onProceed(c)}
                     >
-                        <b>{transportName(tr)}</b>
+                        <div class="app-card-title">
+                            <TransportIcon
+                                transport={c.transport}
+                                class="app-card-ticon"
+                            />
+                            <b>{c.option?.title ?? transportName(c.transport)}</b>
+                        </div>
+                        <small class="app-card-mod app-muted">{c.member.manifest.name}</small>
                     </div>
                 ))}
             </div>
-            {overlap && (
-                <label class="app-module-pick">
-                    <span class="app-muted">Module</span>
-                    <select
-                        value={moduleId}
-                        onChange={(e) => setModuleId(e.currentTarget.value)}
-                    >
-                        {modules.map((m) => (
-                            <option key={m.id} value={m.id}>
-                                {m.name}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-            )}
-            <p>
+            <div class="app-actions">
                 <div class="app-btn" onClick={onBack}>Back</div>
-            </p>
+            </div>
         </>
     );
 }
@@ -241,9 +174,9 @@ export function UnsupportedTarget({
                         height="56"
                     />
                 </a>
-                <p>
+                <div class="app-actions">
                     <div class="app-btn" onClick={onClose}>Back</div>
-                </p>
+                </div>
             </div>
         </div>
     );
@@ -257,6 +190,7 @@ export type ConnPhase =
     | "idle"
     | "loading"
     | "picker"
+    | "addump"
     | "connecting"
     | "failed";
 
@@ -300,10 +234,10 @@ export function Connecting({
             {phase === "failed" && error ? (
                 <p class="app-error">Error: {error}</p>
             ) : phase === "picker" ? (
-                <p>
+                <div>
                     Browser needs a click to open the device picker.{" "}
                     <div class="app-btn" onClick={onRetry}>Choose device</div>
-                </p>
+                </div>
             ) : phase === "idle" ? (
                 <p class="app-muted">Ready when you are.</p>
             ) : (
@@ -325,7 +259,7 @@ export function Connecting({
                 ))}
                 {!logs.length && <span class="app-muted">— no output yet —</span>}
             </div>
-            <p>
+            <div class="app-actions">
                 {phase === "failed" ? (
                     <div class="app-btn" onClick={onRetry}>Try again</div>
                 ) : phase === "idle" ? (
@@ -338,7 +272,7 @@ export function Connecting({
                 >
                     {cancelling ? "Cancelling..." : "Cancel"}
                 </div>
-            </p>
+            </div>
         </>
     );
 }

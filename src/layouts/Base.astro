@@ -45,7 +45,8 @@ const canonical = new URL(Astro.url.pathname, site).href;
     <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
     <link rel="stylesheet" href="/css/site.css">
     {css?.map((href) => <link rel="stylesheet" href={href} />)}
-    <meta name="theme-color" content="#22272e" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242424" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f0f0" />
   </head>
   <body>
     <nav>

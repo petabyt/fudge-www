@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { Module } from "./runtime.js";
-import { mailboxBridge, type BtEvent } from "./moduleBridge.js";
+import { mailboxBridge, BT_EVENT, type BtEvent } from "./moduleBridge.js";
 
 export interface WorkerInitMessage {
     type: "init";
@@ -8,6 +8,21 @@ export interface WorkerInitMessage {
     setupOption?: string;
     bridgePort?: MessagePort;
     bridgeSab?: SharedArrayBuffer;
+}
+
+function post(msg: WorkerToMain): void {
+    (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg);
+}
+
+/** Browser brand from userAgentData ("Brave", "Google Chrome", ...) — short
+ * enough for the camera's paired-device list. */
+function pakClientName(): string {
+    const uad = (navigator as any).userAgentData;
+    const brands: { brand: string; version: string }[] = uad?.brands ?? [];
+    const real = brands.filter(
+        (b) => !/not/i.test(b.brand) && b.brand !== "Chromium"
+    );
+    return real[0]?.brand ?? "Chromium";
 }
 
 export interface WorkerSetSetting {
@@ -33,6 +48,8 @@ export interface WorkerCommandMessage {
     setting?: WorkerSetSetting;
     /** customCommand */
     args?: string[];
+    /** connect: previously saved device (aux carries the pairing key). */
+    saved?: { uniqueId: string; name?: string; aux?: number[] };
 }
 
 export type MainToWorker = WorkerInitMessage | WorkerCommandMessage;
@@ -47,10 +64,6 @@ let lastTickAt = 0;
 let tickIntervalMs = 1000;
 let connected = false;
 let pendingEvents: BtEvent[] = [];
-
-function post(msg: WorkerToMain): void {
-    (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg);
-}
 
 function drainEvents(): void {
     if (pendingEvents.length && mod) {
@@ -87,7 +100,11 @@ async function init(msg: WorkerInitMessage): Promise<void> {
             msg.bridgePort && msg.bridgeSab
                 ? mailboxBridge(msg.bridgePort, msg.bridgeSab, { onSend: drainEvents })
                 : undefined;
-        mod = await Module.load(bytes, { setupOption: msg.setupOption, bridge });
+        mod = await Module.load(bytes, {
+            setupOption: msg.setupOption,
+            clientName: pakClientName(),
+            bridge,
+        });
 
         mod.on("tickInterval", ({ us }) => {
             tickIntervalMs = Math.max(1, Math.round(us / 1000));
@@ -102,6 +119,7 @@ async function init(msg: WorkerInitMessage): Promise<void> {
             "progress",
             "fileMetadata",
             "fileThumbnail",
+            "saveDevice",
         ] as const) {
             mod.on(name, (payload) => post({ type: "event", name, payload }));
         }
@@ -122,6 +140,12 @@ async function init(msg: WorkerInitMessage): Promise<void> {
         void init(msg);
     } else if (msg?.kind === "bt-event") {
         pendingEvents.push(msg.ev);
+        if (connected && msg.ev.evType === BT_EVENT.DISCONNECTED) {
+            // Radio-side loss (camera powered off etc.) - end the session.
+            connected = false;
+            stopTicks();
+            post({ type: "event", name: "disconnected", payload: {} });
+        }
     } else if (msg?.type === "command" && mod) {
         drainEvents();
         switch (msg.cmd as WorkerCommandMessage["cmd"]) {
@@ -129,7 +153,16 @@ async function init(msg: WorkerInitMessage): Promise<void> {
                 mod.cancelJob(msg.job);
                 break;
             case "connect": {
-                let rc = mod.tryConnectBluetooth(msg.job);
+                const saved = msg.saved
+                    ? {
+                          uniqueId: msg.saved.uniqueId,
+                          name: msg.saved.name,
+                          aux: msg.saved.aux
+                              ? new Uint8Array(msg.saved.aux)
+                              : null,
+                      }
+                    : undefined;
+                let rc = mod.tryConnectBluetooth(msg.job, 0, saved);
                 if (rc !== 0) rc = mod.findConnection(msg.job);
                 if (rc === 0) {
                     connected = true;

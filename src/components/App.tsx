@@ -4,29 +4,41 @@ import { Frontend } from "../backend/frontend";
 import { PakScreen, WidgetType } from "../backend/libpak.js";
 import { manifests } from "../manifests";
 import {
-    groupTargets,
+    bondRequiredUuids,
+    findGroup,
+    groupChoices,
     manifestTargets,
+    targetTransports,
+    webDemoChoice,
     webDemoRunnable,
+    webDemoTransport,
     wasmBlobName,
     type PakModuleManifest,
     type PakTarget,
-    type TargetMember,
+    type SetupChoice,
 } from "../backend/manifest";
 import {
     Connecting,
-    OptionPicker,
+    SetupPicker,
     TargetGrid,
-    TransportPicker,
     UnsupportedTarget,
     type ConnPhase,
 } from "../screens/Connecting";
+import { AdvDump } from "../screens/AdvDump";
 import { Session } from "../screens/Session";
-import type { DecodedWidget } from "./types";
+import { DeviceIcon, TransportIcon, DeleteIcon } from "./deviceIcons";
+import {
+    SavedDeviceStore,
+    base64Decode,
+    base64Encode,
+    type SavedDevice,
+} from "../backend/savedDevices";
+import { deviceNoun, type DecodedWidget } from "./types";
 
 const base = import.meta.env.BASE_URL;
 const CONNECT_JOB = 1;
 
-type Step = "target" | "transport" | "option" | "connecting" | "dashboard";
+type Step = "target" | "transport" | "connecting" | "dashboard";
 
 interface Selection {
     company?: string;
@@ -76,13 +88,54 @@ function resolveTarget(sel: Selection): {
     return { m, t };
 }
 
+function groupForSel(sel: Selection): ReturnType<typeof findGroup> {
+    if (sel.company && sel.deviceType)
+        return findGroup(manifests, sel.company, sel.deviceType);
+    const { m, t } = resolveTarget(sel);
+    if (!m || !t) return undefined;
+    return findGroup(
+        manifests,
+        t.company ?? t.companies?.[0] ?? m.name,
+        t.deviceType
+    );
+}
+
+function selFromChoice(
+    company: string,
+    deviceType: string,
+    c: SetupChoice
+): Selection {
+    return {
+        company,
+        deviceType,
+        transport: c.transport,
+        moduleId: c.member.manifest.id,
+        targetIndex: c.member.index,
+        setupOption: c.option?.name,
+    };
+}
+
+/** Fill module/target when a company group has exactly one runnable choice. */
+function expandSel(sel: Selection): Selection {
+    if (sel.targetIndex !== undefined || !sel.company || !sel.deviceType)
+        return sel;
+    const g = findGroup(manifests, sel.company, sel.deviceType);
+    if (!g) return sel;
+    const choices = groupChoices(g);
+    if (choices.length !== 1) return sel;
+    return selFromChoice(sel.company, sel.deviceType, choices[0]);
+}
+
 /** Screen implied by bare URLs (no explicit screen=). */
 function inferScreen(
     sel: Selection
-): "transport" | "option" | "connecting" | undefined {
+): "transport" | "connecting" | undefined {
     if (sel.targetIndex === undefined)
         return sel.company ? "transport" : undefined;
-    return resolveTarget(sel).t?.setupOptions?.length ? "option" : "connecting";
+    if (sel.setupOption) return "connecting";
+    const g = groupForSel(sel);
+    if (g && groupChoices(g).length > 1) return "transport";
+    return "connecting";
 }
 
 function routeUrl(r: Route): string {
@@ -101,9 +154,38 @@ function routeUrl(r: Route): string {
 }
 
 function viewStep(r: Route): Step {
+    if (r.screen === "dashboard") return "dashboard";
     if (r.sel.targetIndex === undefined)
         return r.sel.company ? "transport" : "target";
+    if (r.screen === "transport" || r.screen === "option") return "transport";
     return r.screen ?? inferScreen(r.sel) ?? "connecting";
+}
+
+/** "last connected 3 hours ago" style label. */
+function lastConnected(ts: number): string {
+    const s = Math.max(0, Date.now() - ts) / 1000;
+    if (s < 60) return "just now";
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m} min ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+    const d = Math.floor(h / 24);
+    return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
+/** Icon + transport chips for a saved-device row (target from its record). */
+function SavedTargetBits({ rec }: { rec: SavedDevice }) {
+    const m = manifests.find((x) => x.id === rec.manifestId);
+    const t = m ? manifestTargets(m)[rec.targetIndex] : undefined;
+    const transports = [...new Set(targetTransports(t ?? ({} as PakTarget)))];
+    return (
+        <>
+            <DeviceIcon deviceType={t?.deviceType} class="app-saved-icon" />
+            {transports.map((tr) => (
+                <TransportIcon key={tr} transport={tr} class="app-saved-ticon" />
+            ))}
+        </>
+    );
 }
 
 export default function App() {
@@ -117,6 +199,10 @@ export default function App() {
         sel.targetIndex !== undefined ? targets[sel.targetIndex] : undefined;
 
     const [step, setStep] = useState<Step>(() => viewStep(initial));
+    const [blocked, setBlocked] = useState<{
+        company: string;
+        deviceType: string;
+    } | null>(null);
 
     const clientRef = useRef<Frontend | null>(null);
     const runIdRef = useRef(0);
@@ -125,6 +211,21 @@ export default function App() {
     const forceCancelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const seqRef = useRef(0);
     const sessionLiveRef = useRef(false);
+    // Read once: wizard pushState transitions rewrite the URL and would drop
+    // the param, and a retry must keep the flag.
+    const noFilterRef = useRef(
+        new URLSearchParams(window.location.search).has("nofilter")
+    );
+    /** Active BlueZ dump request (requiresFullMfgData targets, Linux). */
+    const [dumpReq, setDumpReq] = useState<{
+        deviceId: string;
+        name: string;
+        error: string | null;
+        /** The granted device advertises a requiresBond service (the OS
+         * pre-pair banner shows and paste-time gates enforce the bond). */
+        bondNotice: boolean;
+    } | null>(null);
+    const dumpOutcomeRef = useRef<((v: "done" | "skip") => void) | null>(null);
 
     const [connPhase, setConnPhase] = useState<ConnPhase>("idle");
     const [connError, setConnError] = useState<string | null>(null);
@@ -143,6 +244,23 @@ export default function App() {
     /** Latest step/phase/sel for use inside the stable popstate handler. */
     const navRef = useRef({ step, connPhase, sel });
     navRef.current = { step, connPhase, sel };
+
+    // -- saved devices ----------------------------------------------------------
+    const savedStoreRef = useRef(new SavedDeviceStore());
+    const [savedList, setSavedList] = useState<SavedDevice[]>([]);
+    const refreshSaved = (): void => {
+        setSavedList(
+            manifests.flatMap((m) => savedStoreRef.current.list(m.id))
+        );
+    };
+    useEffect(() => {
+        refreshSaved();
+    }, []);
+
+    /** deviceId of the granted device in the current connect attempt. */
+    const grantedDeviceRef = useRef<string | null>(null);
+    /** Saved record carried by the current connect attempt (for retry). */
+    const savedAttemptRef = useRef<SavedDevice | null>(null);
 
     // -- history --------------------------------------------------------------
     // Two writers only: programmatic pushes apply their own state right
@@ -239,6 +357,45 @@ export default function App() {
                 });
                 break;
             }
+            case "saveDevice": {
+                // Module persisted this device (key/token in aux): store it
+                // keyed by the granted browser device so /app can offer a
+                // picker-free reconnect.
+                const p = payload as {
+                    uniqueId: string;
+                    name: string;
+                    aux: Uint8Array | null;
+                };
+                appendLog(
+                    `[session] device saved for reconnect (${p.name || p.uniqueId})`
+                );
+                if (manifest && grantedDeviceRef.current) {
+                    savedStoreRef.current.upsert(manifest.id, {
+                        uniqueId: p.uniqueId,
+                        name: p.name || p.uniqueId,
+                        aux: p.aux ? base64Encode(p.aux) : null,
+                        deviceId: grantedDeviceRef.current,
+                        manifestId: manifest.id,
+                        targetIndex: target
+                            ? Math.max(0, targets.indexOf(target))
+                            : 0,
+                        setupOption: sel.setupOption,
+                    });
+                    refreshSaved();
+                }
+                break;
+            }
+            case "disconnected": {
+                // Radio-side loss (camera powered off) - same wind-down as a
+                // manual disconnect. Manual disconnects emit this too, so the
+                // duplicate is harmless (teardown/leaveToGrid are idempotent).
+                appendLog("[session] device disconnected");
+                teardown();
+                resetSession();
+                setLogs(["[session] device disconnected"]);
+                leaveToGrid();
+                break;
+            }
             default:
                 break;
         }
@@ -247,14 +404,17 @@ export default function App() {
     /**
      * Full connect flow for one target. The radio picker opens first so it
      * runs inside the entering user gesture; wasm load and on_try_connect
-     * run concurrently behind it.
+     * run concurrently behind it. `saved` (from the /app saved list) skips
+     * the picker via the origin's grant set and carries the pairing key.
      */
     const startConnection = async (
         m: PakModuleManifest,
         t: PakTarget,
-        option?: string
+        option?: string,
+        saved?: SavedDevice
     ): Promise<void> => {
         const runId = ++runIdRef.current;
+        savedAttemptRef.current = saved ?? null;
         clientRef.current?.terminate();
         if (forceCancelTimer.current) {
             clearTimeout(forceCancelTimer.current);
@@ -277,25 +437,95 @@ export default function App() {
             setupOption: option,
         });
 
-        // Radio grant: opens the Web Bluetooth/Serial picker in-gesture.
-        // Targets with no bluetooth filter (e.g. the dummy module) have
-        // nothing to pick - skip pairing and fall straight through to
-        // on_find_connection. Otherwise pair using the target's filters.
+        // Radio grant: saved attempts reconnect without a picker first
+        // (navigator.bluetooth.getDevices), falling back to the normal
+        // in-gesture picker when the device is no longer granted. Targets
+        // with no bluetooth filter (e.g. the dummy module) have nothing to
+        // pick - skip pairing and fall straight through to on_find_connection.
         const disc = t.bluetoothFilter ?? [];
-        const uuids = disc.flatMap((d) => d.serviceUuids ?? []);
-        const classic = disc.some((d) => d.classic);
-        // "CMF.*" -> namePrefix "CMF"; fancier regexes can't cross into Web
-        // Bluetooth, and mfgData/mfgDataMask stay unmapped for now.
-        const prefixes = disc
-            .map((d) => d.namePattern?.replace(/\.\*$/, ""))
-            .filter((p): p is string => !!p);
-        if (!uuids.length && !prefixes.length) {
+        let savedUsed: SavedDevice | undefined;
+        if (!disc.length) {
             appendLog("[connect] no device filter - skipping pairing");
         } else {
+            if (saved) {
+                try {
+                    const grant = await client.reconnectBluetooth(saved.deviceId);
+                    if (runIdRef.current !== runId) return;
+                    appendLog(
+                        `[connect] reconnecting saved device (${grant.name || saved.name})`
+                    );
+                    savedUsed = saved;
+                    grantedDeviceRef.current = grant.deviceId;
+                } catch {
+                    if (runIdRef.current !== runId) return;
+                    appendLog(
+                        "[connect] saved device no longer granted - opening picker"
+                    );
+                }
+            }
+            if (!savedUsed) {
+            if (noFilterRef.current) {
+                appendLog("[connect] picker filters disabled (accept-all)");
+            }
             try {
-                await client.connectBluetooth(uuids, prefixes, { classic });
+                const grant = await client.connectBluetooth(
+                    disc,
+                    t.usedGattServiceUuids ?? [],
+                    { acceptAllDevices: noFilterRef.current }
+                );
                 if (runIdRef.current !== runId) return;
                 appendLog("[connect] device granted");
+                grantedDeviceRef.current = grant.deviceId;
+
+                // Bond detection: discovery is unencrypted, so the device's
+                // service list reveals whether it is a requiresBond camera
+                // before anything triggers pairing (which aborts Chromium on
+                // Linux). Drop the link afterwards regardless: BlueZ drops
+                // advertisement data while connected, so user dumps would
+                // lack the manufacturer blob otherwise.
+                const bondUuids = bondRequiredUuids(disc);
+                let bondNotice = false;
+                if (bondUuids.length) {
+                    try {
+                        const uuids = await client.listServices(grant.deviceId);
+                        if (runIdRef.current !== runId) return;
+                        bondNotice = uuids.some((u) => bondUuids.includes(u));
+                        appendLog(
+                            bondNotice
+                                ? "[connect] device requires bonding"
+                                : "[connect] no bonding required"
+                        );
+                    } catch (e) {
+                        // Discovery failed (radio hiccup) - the paste-time
+                        // requiresBond cross-check catches it later.
+                        appendLog(
+                            `[connect] discovery failed: ${String((e as Error)?.message ?? e)}`
+                        );
+                    }
+                    client.disconnectGatt(grant.deviceId);
+                }
+
+                if (t.requiresFullMfgData && grant.mfrCount === 0) {
+                    // Platform delivered no advertisement data (Linux has no
+                    // watchAdvertisements): ask for a BlueZ dump before the
+                    // module's match runs.
+                    setConnPhase("addump");
+                    setDumpReq({
+                        deviceId: grant.deviceId,
+                        name: grant.name,
+                        error: null,
+                        bondNotice,
+                    });
+                    const outcome = await new Promise<"done" | "skip">((res) => {
+                        dumpOutcomeRef.current = res;
+                    });
+                    dumpOutcomeRef.current = null;
+                    setDumpReq(null);
+                    if (runIdRef.current !== runId) return;
+                    if (outcome === "skip") {
+                        appendLog("[connect] skipping advertisement dump");
+                    }
+                }
             } catch (e) {
                 if (runIdRef.current !== runId) return;
                 const msg = String((e as Error)?.message ?? e);
@@ -313,6 +543,7 @@ export default function App() {
                 }
                 return;
             }
+            }
         }
 
         try {
@@ -327,7 +558,14 @@ export default function App() {
 
         setConnPhase("connecting");
         appendLog("[connect] running on_try_connect...");
-        const rc = await client.connect(CONNECT_JOB);
+        const savedPayload = savedUsed
+            ? {
+                  uniqueId: savedUsed.uniqueId,
+                  name: savedUsed.name,
+                  aux: savedUsed.aux ? base64Decode(savedUsed.aux) : null,
+              }
+            : undefined;
+        const rc = await client.connect(CONNECT_JOB, savedPayload);
         if (runIdRef.current !== runId) return;
 
         if (cancelReqRef.current) {
@@ -362,12 +600,15 @@ export default function App() {
     const teardown = (): void => {
         sessionLiveRef.current = false;
         runIdRef.current++;
+        grantedDeviceRef.current = null;
         if (forceCancelTimer.current) {
             clearTimeout(forceCancelTimer.current);
             forceCancelTimer.current = null;
         }
         cancelReqRef.current = false;
         setCancelPending(false);
+        setDumpReq(null);
+        dumpOutcomeRef.current = null;
         try {
             clientRef.current?.terminate();
         } catch {
@@ -435,7 +676,16 @@ export default function App() {
             leaveToGrid();
             return;
         }
-        if (initial.sel.targetIndex !== undefined && !initial.screen) {
+        let route = initial;
+        const expanded = expandSel(initial.sel);
+        if (
+            expanded.targetIndex !== undefined &&
+            initial.sel.targetIndex === undefined
+        ) {
+            route = { sel: expanded, screen: "connecting" };
+            history.replaceState({ fudgeApp: 0 }, "", routeUrl(route));
+            applyRoute(route);
+        } else if (initial.sel.targetIndex !== undefined && !initial.screen) {
             const m = resolveTarget(initial.sel).m;
             const screen =
                 m && webDemoRunnable(m) ? inferScreen(initial.sel) : undefined;
@@ -446,53 +696,84 @@ export default function App() {
             );
         }
         if (autoStartedRef.current) return;
-        const { m, t } = resolveTarget(initial.sel);
-        if (m && t && webDemoRunnable(m) && viewStep(initial) === "connecting") {
+        const { m, t } = resolveTarget(route.sel);
+        if (
+            m &&
+            t &&
+            webDemoChoice(m, route.sel.transport ?? 0) &&
+            viewStep(route) === "connecting"
+        ) {
             autoStartedRef.current = true;
             setConnPhase("loading");
-            void startConnection(m, t, initial.sel.setupOption);
+            void startConnection(m, t, route.sel.setupOption);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    const beginChoice = (c: SetupChoice, company: string, deviceType: string): void => {
+        const m = c.member.manifest;
+        const t = c.member.target;
+        const selNext = selFromChoice(company, deviceType, c);
+        if (!webDemoChoice(m, c.transport)) {
+            setBlocked({ company, deviceType });
+            return;
+        }
+        pushRoute({ sel: selNext, screen: "connecting" });
+        void startConnection(m, t, c.option?.name);
+    };
+
     const chooseGroup = (company: string, deviceType: string): void => {
+        const group = findGroup(manifests, company, deviceType);
+        if (!group) return;
+        const choices = groupChoices(group);
+        if (!choices.length) {
+            setBlocked({ company, deviceType });
+            return;
+        }
+        if (choices.length === 1) {
+            beginChoice(choices[0], company, deviceType);
+            return;
+        }
         pushRoute({
             sel: { company, deviceType },
             screen: "transport",
         });
     };
 
-    const chooseTransport = (transport: number, member: TargetMember): void => {
-        const m = member.manifest;
-        const t = member.target;
-        const options = (t.setupOptions ?? []).filter(
-            (o) => o.transport === transport
+    const chooseChoice = (choice: SetupChoice): void => {
+        beginChoice(
+            choice,
+            sel.company ?? choice.member.target.company ?? choice.member.manifest.name,
+            sel.deviceType ?? choice.member.target.deviceType
         );
-        const setupOption = options.length === 1 ? options[0].name : undefined;
-        const selNext: Selection = {
-            ...sel,
-            transport,
-            moduleId: m.id,
-            targetIndex: member.index,
-            setupOption,
-        };
-        const runnable = webDemoRunnable(m);
-        if (!runnable) {
-            pushRoute({ sel: selNext });
-            return;
-        }
-        if (options.length > 1) {
-            pushRoute({ sel: selNext, screen: "option" });
-            return;
-        }
-        pushRoute({ sel: selNext, screen: "connecting" });
-        void startConnection(m, t, setupOption);
     };
 
-    const chooseOption = (optionName?: string): void => {
-        const selNext: Selection = { ...sel, setupOption: optionName };
-        pushRoute({ sel: selNext, screen: "connecting" });
-        if (manifest && target) void startConnection(manifest, target, optionName);
+    /** Saved-list click: enter the same wizard flow carrying the record. */
+    const startSaved = (rec: SavedDevice): void => {
+        const m = manifests.find((x) => x.id === rec.manifestId);
+        if (!m) return;
+        const t = manifestTargets(m)[rec.targetIndex];
+        if (!t || !webDemoRunnable(m)) return;
+        pushRoute({
+            sel: {
+                moduleId: m.id,
+                targetIndex: rec.targetIndex,
+                setupOption: rec.setupOption,
+            },
+            screen: "connecting",
+        });
+        void startConnection(m, t, rec.setupOption, rec);
+    };
+
+    const removeSaved = (rec: SavedDevice): void => {
+        if (
+            !confirm(
+                `Delete saved device "${rec.name}"?\n\nIts pairing key is lost - reconnecting requires the camera's pairing mode again.`
+            )
+        )
+            return;
+        savedStoreRef.current.remove(rec.manifestId, rec.deviceId);
+        refreshSaved();
     };
 
     const cancelConnect = (): void => {
@@ -517,6 +798,62 @@ export default function App() {
         goBack({ sel: {} });
     };
 
+    /** Paste submit: parse + ingest; paste-time gates stay in the dialog:
+     * 1. requiresFullMfgData targets need the manufacturer blob, which BlueZ
+     *    drops while the camera is connected.
+     * 2. requiresBond devices must be bonded via the OS first - bonding
+     *    mid-session aborts Chromium, so refuse and have the user exit. */
+    const submitDump = (text: string): void => {
+        const c = clientRef.current;
+        if (!c || !dumpReq) return;
+        let advUuids: string[];
+        let bonded: boolean;
+        let connected: boolean;
+        let hasMfr: boolean;
+        try {
+            ({ advUuids, bonded, connected, hasMfr } =
+                c.provideAdvertisementDump(dumpReq.deviceId, text));
+        } catch (e) {
+            setDumpReq({ ...dumpReq, error: String((e as Error)?.message ?? e) });
+            return;
+        }
+        appendLog("[connect] BlueZ advertisement data ingested");
+        if (target?.requiresFullMfgData && !hasMfr) {
+            const why = connected
+                ? "the camera was connected when the dump was taken (BlueZ drops advertisement data then)"
+                : "the camera did not advertise manufacturer data";
+            setDumpReq({
+                ...dumpReq,
+                error: `The dump contains no manufacturer data - ${why}. Disconnect or power-cycle the camera, re-run the command and paste again.`,
+            });
+            return;
+        }
+        const flagged = bondRequiredUuids(target?.bluetoothFilter ?? []);
+        const needsBond =
+            dumpReq.bondNotice || flagged.some((u) => advUuids.includes(u));
+        if (needsBond && !bonded) {
+            setDumpReq({
+                ...dumpReq,
+                error:
+                    "The dump shows the camera is not bonded yet (Bonded: false). Exit the app, pair it with the OS (bluetoothctl pair), then reopen and reconnect - pairing from inside the browser would crash Chromium.",
+            });
+            return;
+        }
+        dumpOutcomeRef.current?.("done");
+    };
+
+    /** Bond banner exit: tear the session down and return to the grid so the
+     * page stops blocking OS bonding. The user pairs, reopens /app and
+     * reconnects (a fresh page-load grant is the proven-good path). */
+    const exitSession = (): void => {
+        teardown();
+        leaveToGrid();
+    };
+
+    const skipDump = (): void => {
+        dumpOutcomeRef.current?.("skip");
+    };
+
     const sendSetting = (w: DecodedWidget, value: number | string): void => {
         // Per libpak semantics: a widget change updates the value host-side
         // and on_setting_changed merely notifies the module - no echo is
@@ -535,12 +872,16 @@ export default function App() {
         clientRef.current?.setSetting({ name: w.name, type: w.type, value });
     };
 
-    /** Debug terminal line -> on_custom_command argv. */
-    const sendCommand = (line: string): void => {
-        const args = line.trim().split(/\s+/).filter(Boolean);
+    /** Built-in screens + debug terminal -> on_custom_command argv. */
+    const sendCustomCommand = (args: string[]): void => {
         if (!args.length) return;
         appendLog(`> ${args.join(" ")}`);
         clientRef.current?.customCommand(args);
+    };
+
+    /** Debug terminal line -> argv. */
+    const sendCommand = (line: string): void => {
+        sendCustomCommand(line.trim().split(/\s+/).filter(Boolean));
     };
 
     const selectPakScreen = (screen: number): void => {
@@ -574,7 +915,7 @@ export default function App() {
         step !== "target" &&
         !!manifest &&
         !!target &&
-        !webDemoRunnable(manifest);
+        !webDemoChoice(manifest, sel.transport ?? 0);
     if (unsupported && target && manifest) {
         return (
             <div class="app-wrap">
@@ -587,51 +928,56 @@ export default function App() {
         );
     }
 
-    if (step === "transport" && sel.company && sel.deviceType) {
-        const group = groupTargets(manifests).find(
-            (g) => g.company === sel.company && g.deviceType === sel.deviceType
-        );
+    if (step === "transport") {
+        const group = groupForSel(sel);
         if (group) {
+            if (!groupChoices(group).length) {
+                return (
+                    <div class="app-wrap">
+                        <UnsupportedTarget
+                            company={group.company}
+                            deviceType={group.deviceType}
+                            onClose={() => goBack({ sel: {} })}
+                        />
+                    </div>
+                );
+            }
             return (
                 <div class="app-wrap">
                     <h1>{group.company}</h1>
-                    <TransportPicker
+                    <SetupPicker
                         group={group}
                         onBack={() => goBack({ sel: {} })}
-                        onProceed={chooseTransport}
+                        onProceed={chooseChoice}
                     />
+                    {blocked ? (
+                        <UnsupportedTarget
+                            company={blocked.company}
+                            deviceType={blocked.deviceType}
+                            onClose={() => setBlocked(null)}
+                        />
+                    ) : null}
                 </div>
             );
         }
     }
 
-    if (step === "option" && target && manifest) {
-        return (
-            <div class="app-wrap">
-                <h1>{sel.company ?? manifest.name}</h1>
-                <OptionPicker
-                    target={target}
-                    transport={sel.transport}
-                    onBack={() =>
-                        goBack(
-                            sel.company && sel.deviceType
-                                ? {
-                                      sel: {
-                                          company: sel.company,
-                                          deviceType: sel.deviceType,
-                                      },
-                                      screen: "transport",
-                                  }
-                                : { sel: {} }
-                        )
-                    }
-                    onProceed={chooseOption}
-                />
-            </div>
-        );
-    }
-
     if (step === "connecting" && target) {
+        if (connPhase === "addump" && dumpReq) {
+            return (
+                <div class="app-wrap">
+                    <AdvDump
+                        name={dumpReq.name}
+                        error={dumpReq.error}
+                        bondNotice={dumpReq.bondNotice}
+                        onSubmit={submitDump}
+                        onExit={exitSession}
+                        onSkip={skipDump}
+                        onCancel={cancelConnect}
+                    />
+                </div>
+            );
+        }
         return (
             <div class="app-wrap">
                 <Connecting
@@ -645,7 +991,12 @@ export default function App() {
                     onCancel={cancelConnect}
                     onRetry={() =>
                         manifest &&
-                        void startConnection(manifest, target, sel.setupOption)
+                        void startConnection(
+                            manifest,
+                            target,
+                            sel.setupOption,
+                            savedAttemptRef.current ?? undefined
+                        )
                     }
                 />
             </div>
@@ -665,6 +1016,7 @@ export default function App() {
                 onSelectScreen={selectPakScreen}
                 onSetting={sendSetting}
                 onCommand={sendCommand}
+                onCustomCommand={sendCustomCommand}
                 onDisconnect={() => void disconnectDevice()}
             />
         );
@@ -672,9 +1024,54 @@ export default function App() {
 
     return (
         <div class="app-wrap">
-            <h1>Choose a device</h1>
-            <p>The web-based client is still a work in progress and may not work well yet.</p>
+            <div class="app-warn">
+                The web-based client is still a work in progress and may not work well yet.
+                <br/>
+                It requires bleeding-edge browser features such as <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebUSB_API">WebUSB</a>,{" "}
+                <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API">Web Bluetooth</a>, and <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Serial_API">Web Serial</a>{" "}
+                that may not be supported across all OSes and browsers.
+                Firefox for example flat out does not support any of these features <a href="https://github.com/mozilla/standards-positions/issues/95#issuecomment-644962468">at all</a>.
+            </div>
+            {savedList.length ? (
+                <div class="app-saved">
+                    <h2>Saved devices</h2>
+                    <div class="app-saved-list">
+                        {savedList.map((rec) => (
+                            <div key={rec.deviceId} class="app-saved-item">
+                                <div
+                                    class="app-saved-row"
+                                    onClick={() => startSaved(rec)}
+                                >
+                                    <SavedTargetBits rec={rec} />
+                                    <b>{rec.name}</b>
+                                    <span class="app-saved-time" title={rec.uniqueId}>
+                                        last connected {lastConnected(rec.ts)}
+                                    </span>
+                                </div>
+                                <span
+                                    class="app-saved-del"
+                                    title="Forget this device"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        removeSaved(rec);
+                                    }}
+                                >
+                                    <DeleteIcon class="app-saved-del-icon" />
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            ) : null}
+            <h2>Connect to a device</h2>
             <TargetGrid onSelect={chooseGroup} />
+            {blocked ? (
+                <UnsupportedTarget
+                    company={blocked.company}
+                    deviceType={blocked.deviceType}
+                    onClose={() => setBlocked(null)}
+                />
+            ) : null}
         </div>
     );
 }

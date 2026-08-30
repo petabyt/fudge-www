@@ -9,7 +9,27 @@ import {
     type OpResult,
 } from "./moduleBridge.js";
 import { PakDeviceFilter } from "./libpak.js";
-import { normUuid } from "./manifest.js";
+import {
+    bleOptionalManufacturerData,
+    bleOptionalServices,
+    blePickerFilters,
+    mfrBlob,
+    mfrEntriesFromAdvertisement,
+    normUuid,
+    type MfrEntry,
+    type PakBluetoothFilter,
+} from "./manifest.js";
+import type { AdvDump } from "./advdump.js";
+
+/** Info the wizard needs after a radio grant: the device id, its display
+ * name (for the BlueZ dump command), and how much advertisement data the
+ * platform captured (0 on Linux - no watchAdvertisements there). */
+export interface BtGrant {
+    deviceId: string;
+    name: string;
+    advCount: number;
+    mfrCount: number;
+}
 
 // Minimal Web Bluetooth surface (not in TS DOM libs).
 interface BtCharacteristic {
@@ -38,14 +58,16 @@ interface BtDevice {
     id: string;
     name?: string;
     gatt: BtServer;
-    watchAdvertisements?: () => Promise<void>;
-    addEventListener(t: "gattserverdisconnected", cb: () => void): void;
+    watchAdvertisements?: (o?: { signal?: AbortSignal }) => Promise<void>;
+    addEventListener(t: string, cb: (ev: any) => void): void;
+    removeEventListener?(t: string, cb: (ev: any) => void): void;
 }
 interface BluetoothApi {
     getAvailability(): Promise<boolean>;
     requestDevice(o: {
         filters?: { services?: string[]; namePrefix?: string }[];
         optionalServices?: string[];
+        optionalManufacturerData?: number[];
         acceptAllDevices?: boolean;
     }): Promise<BtDevice>;
 }
@@ -79,6 +101,16 @@ interface GattEntry {
     device: BtDevice;
     server: BtServer | null;
     services: BtService[] | null;
+    /** Service UUIDs captured from advertisements (index 0 = the one brand
+     * matching code expects first). */
+    advUuids: string[];
+    /** Manufacturer data from advertisements (cid + payload, no empty blobs). */
+    mfr: MfrEntry[];
+    /** Device name from the advertisement, if the GATT device lacks one. */
+    advName: string;
+    /** Grant filter serviceUuids + usedGattServiceUuids union (the
+     * requestDevice.optionalServices allow-list). */
+    grantUuids: string[];
 }
 
 interface SerialEntry {
@@ -119,12 +151,17 @@ export class BtHost {
     private availability: boolean | null = null;
     private nextSerial = 1;
     private nextSock = 1;
+    /** ?verbose in the URL: trace every BLE op to the console. */
+    private verbose: boolean;
 
     constructor(
         port: MessagePort,
         sab: SharedArrayBuffer | null,
         private postEvent: (ev: BtEvent) => void
     ) {
+        this.verbose =
+            typeof location !== "undefined" &&
+            new URLSearchParams(location.search).has("verbose");
         this.responder = new BridgeResponder(port, sab!);
         port.onmessage = (ev: MessageEvent) => {
             const msg = ev.data;
@@ -136,43 +173,166 @@ export class BtHost {
         };
     }
 
-    /** User-gesture driven grant of a BLE device from the Web Bluetooth picker. */
+    /** User-gesture driven grant of a BLE device from the Web Bluetooth picker.
+     * Filters arrive in manifest shape; a filter list with mfgData-only
+     * entries (Sony) still opens the picker. opts.acceptAllDevices skips all
+     * filters (workaround for bluetoothd builds that crash on multi-UUID
+     * discovery filters) while optionalServices still grant GATT access. */
     async grantBle(
-        serviceUuids: string[],
-        namePrefixes: string[] = []
-    ): Promise<string> {
+        filters: PakBluetoothFilter[],
+        usedGattServiceUuids: string[] = [],
+        opts: { acceptAllDevices?: boolean } = {}
+    ): Promise<BtGrant> {
         const api = btApi();
         if (!api) throw new Error("Web Bluetooth unavailable in this browser");
-        const filtered = serviceUuids.length > 0 || namePrefixes.length > 0;
-        const filters = filtered
-            ? [
-                    {
-                        ...(serviceUuids.length
-                            ? { services: serviceUuids.map(normUuid) }
-                            : {}),
-                        ...(namePrefixes.length ? { namePrefix: namePrefixes[0] } : {}),
-                    },
-                ]
-            : undefined;
-        const device = await api.requestDevice({
-            filters,
-            optionalServices: serviceUuids.map(normUuid),
+        const picker = blePickerFilters(filters);
+        const optional = bleOptionalServices(filters, usedGattServiceUuids);
+        const mfrCids = bleOptionalManufacturerData(filters);
+        const filtered = picker.length > 0 && !opts.acceptAllDevices;
+        const request: Parameters<BluetoothApi["requestDevice"]>[0] = {
+            filters: filtered ? picker : undefined,
+            optionalServices: optional,
             acceptAllDevices: !filtered,
-        });
+        };
+        if (mfrCids.length) request.optionalManufacturerData = mfrCids;
+        console.info("pak requestDevice:", request);
+        const device = await api.requestDevice(request);
         let entry = [...this.gatt.values()].find((g) => g.device.id === device.id);
         if (!entry) {
-            entry = { deviceId: `dev:${device.id}`, device, server: null, services: null };
+            entry = {
+                deviceId: `dev:${device.id}`,
+                device,
+                server: null,
+                services: null,
+                advUuids: [],
+                mfr: [],
+                advName: "",
+                grantUuids: [],
+            };
             this.gatt.set(entry.deviceId, entry);
             device.addEventListener("gattserverdisconnected", () => {
+                if (this.verbose) {
+                    console.info(`pak bt ⇠ gattserverdisconnected ${entry!.deviceId}`);
+                }
+                this.invalidateGatt(entry!);
                 this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: entry!.deviceId });
             });
         }
         entry.device = device;
-        return entry.deviceId;
+        entry.grantUuids = optional;
+        await this.captureAdvertisements(device, entry);
+        console.info(
+            `pak ads: ${entry.advUuids.length} uuids, ${entry.mfr.length} mfr`
+        );
+        return {
+            deviceId: entry.deviceId,
+            name: entry.device.name || entry.advName || "",
+            advCount: entry.advUuids.length,
+            mfrCount: entry.mfr.length,
+        };
+    }
+
+    /**
+     * Grab one advertisement in the still-active user gesture: Fuji pairing
+     * needs the mfr token and Sony the full mfr payload; advertisement UUIDs
+     * back isAdvertisingService/getServiceUUID. Timeout or missing API is not
+     * fatal - Canon/Nikon/Ricoh can match on service UUIDs alone.
+     */
+    private async captureAdvertisements(
+        device: BtDevice,
+        entry: GattEntry
+    ): Promise<void> {
+        if (!device.watchAdvertisements) {
+            console.warn("pak btHost: watchAdvertisements unavailable");
+            return;
+        }
+        try {
+            const ctrl = new AbortController();
+            await new Promise<void>((resolve) => {
+                const done = (ev?: any): void => {
+                    device.removeEventListener?.("advertisementreceived", done);
+                    clearTimeout(timer);
+                    ctrl.abort();
+                    if (ev) {
+                        try {
+                            entry.advUuids = ((ev.uuids ?? []) as string[]).map(normUuid);
+                            entry.advName = typeof ev.name === "string" ? ev.name : "";
+                            entry.mfr = mfrEntriesFromAdvertisement(
+                                ev.manufacturerData ?? new Map()
+                            );
+                        } catch (e) {
+                            console.warn("pak btHost: ad parse failed:", String(e));
+                        }
+                    }
+                    resolve();
+                };
+                const timer = setTimeout(() => done(), 8_000);
+                device.addEventListener("advertisementreceived", done);
+                device
+                    .watchAdvertisements!({ signal: ctrl.signal })
+                    .catch((e) => {
+                        console.warn("pak btHost: watchAdvertisements failed:", String(e));
+                        done();
+                    });
+            });
+        } catch (e) {
+            console.warn("pak btHost: advertisement capture failed:", String(e));
+        }
+    }
+
+    /** Saved-device reconnect: no picker. Looks the device up in the origin's
+     * granted set (getDevices), rebuilds its GATT entry and returns its
+     * identity. Returns null when getDevices is unavailable or the saved
+     * device is no longer granted (permission revoked, forget(), pre-102
+     * Chromium) — the caller then falls back to the normal picker flow. */
+    async reconnectBle(deviceId: string): Promise<BtGrant> {
+        const api = btApi();
+        if (!api || typeof (api as any).getDevices !== "function") {
+            console.info("pak saved: getDevices unavailable - using picker");
+            throw new Error("not granted");
+        }
+        const granted: BtDevice[] = await (api as any).getDevices();
+        const wanted = deviceId.replace(/^dev:/, "");
+        const device = granted.find((d) => d.id === wanted);
+        if (!device) {
+            console.info(
+                `pak saved: ${deviceId} not in granted devices - using picker`
+            );
+            throw new Error("not granted");
+        }
+        console.info(`pak saved: reconnecting to ${deviceId} without picker`);
+        let entry = this.gatt.get(deviceId);
+        if (!entry) {
+            entry = {
+                deviceId,
+                device,
+                server: null,
+                services: null,
+                advUuids: [],
+                mfr: [],
+                advName: "",
+                grantUuids: [],
+            };
+            this.gatt.set(deviceId, entry);
+            device.addEventListener("gattserverdisconnected", () => {
+                if (this.verbose) {
+                    console.info(`pak bt ⇠ gattserverdisconnected ${entry!.deviceId}`);
+                }
+                this.invalidateGatt(entry!);
+                this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: entry!.deviceId });
+            });
+        }
+        entry.device = device;
+        return {
+            deviceId,
+            name: device.name || entry.advName || "",
+            advCount: entry.advUuids.length,
+            mfrCount: entry.mfr.length,
+        };
     }
 
     /** User-gesture driven grant of a classic RFCOMM/SPP device via Web Serial. */
-    async grantClassic(serviceClassIds: string[]): Promise<string> {
+    async grantClassic(serviceClassIds: string[]): Promise<BtGrant> {
         const api = serialApi();
         if (!api) throw new Error("Web Serial unavailable in this browser");
         const ids = serviceClassIds.map(normUuid);
@@ -185,14 +345,90 @@ export class BtHost {
                 : {}
         );
         const existing = [...this.serial.values()].find((s) => s.port === port);
-        if (existing) return existing.deviceId;
+        if (existing) {
+            return { deviceId: existing.deviceId, name: "", advCount: 0, mfrCount: 0 };
+        }
         const id = `ser:${this.nextSerial++}`;
         this.serial.set(id, { deviceId: id, port, open: false });
         port.addEventListener?.("disconnect", () => {
             const ser = this.serial.get(id);
             if (ser) this.dropSerial(ser);
         });
-        return id;
+        return { deviceId: id, name: "", advCount: 0, mfrCount: 0 };
+    }
+
+    /** Device name of a granted BLE device (feeds the BlueZ dump command). */
+    deviceName(deviceId: string): string {
+        const g = this.gatt.get(deviceId);
+        return g?.device.name || g?.advName || "";
+    }
+
+    /**
+     * Connect (if needed) and return the discovered service UUIDs
+     * (normalized, allowed set only). Discovery is unencrypted and does not
+     * trigger pairing, so this is safe before OS bonding.
+     */
+    async listServices(deviceId: string): Promise<string[]> {
+        const g = this.requireGatt(deviceId);
+        const services = await this.servicesOf(g);
+        return services.map((s) => normUuid(s.uuid));
+    }
+
+    /**
+     * Drop the GATT link and cached state. Used before OS bonding: bonding
+     * while a browser-held link is up aborts Chromium, and the bond also
+     * invalidates the pre-bond handle (a fresh grant is needed afterwards).
+     */
+    disconnectGatt(deviceId: string): void {
+        const g = this.gatt.get(deviceId);
+        if (g?.server?.connected) {
+            try {
+                g.server.disconnect();
+            } catch {
+                /* ignore */
+            }
+        }
+        if (g) this.invalidateGatt(g);
+    }
+
+    /**
+     * Chrome invalidates GATT attribute objects across reconnects - drop all
+     * cached services/characteristics for the device so the next query
+     * re-discovers on the fresh connection. Chrome also tears notifications
+     * down with the link, so no stopNotifications here: on the dead server
+     * it can only reject with NetworkError.
+     */
+    private invalidateGatt(entry: GattEntry): void {
+        entry.server = null;
+        entry.services = null;
+        for (const id of [...this.chars.keys()]) {
+            if (id.endsWith(`@${entry.deviceId}`)) this.chars.delete(id);
+        }
+    }
+
+    /** Ingest a user-pasted BlueZ dump as if it were an advertisement.
+     * Returns the normalized advertised-UUID list plus the device's Bonded /
+     * Connected state (the wizard gates on both). */
+    ingestAdvDump(deviceId: string, dump: AdvDump): {
+        advUuids: string[];
+        bonded: boolean;
+        connected: boolean;
+        hasMfr: boolean;
+    } {
+        const entry = this.gatt.get(deviceId);
+        if (!entry) throw new Error(`unknown device ${deviceId}`);
+        entry.advUuids = dump.uuids.map(normUuid);
+        entry.mfr = dump.mfr;
+        if (dump.name) entry.advName = dump.name;
+        console.info(
+            `pak ads: ${entry.advUuids.length} uuids, ${entry.mfr.length} mfr (dump)`
+        );
+        return {
+            advUuids: entry.advUuids,
+            bonded: dump.bonded,
+            connected: dump.connected,
+            hasMfr: entry.mfr.length > 0,
+        };
     }
 
     releaseSession(): void {
@@ -209,12 +445,10 @@ export class BtHost {
         this.chars.clear();
         for (const s of this.serial.values()) {
             if (s.open) {
-                try {
-                    void s.port.close();
-                } catch {
-                    /* ignore */
-                }
                 s.open = false;
+                s.port.close().catch(() => {
+                    /* port already gone */
+                });
             }
         }
         this.serial.clear();
@@ -226,10 +460,24 @@ export class BtHost {
         op: string;
         args: any;
     }): Promise<OpResult> {
+        // device.update fires every tick - too noisy to trace.
+        const trace = this.verbose && req.op !== "device.update";
+        if (trace) {
+            console.info(`pak bt ⇢ ${req.op}`, summarizeArgs(req.args));
+        }
         try {
-            return await this.handleOp(req.op, req.args ?? {});
+            const r = await this.handleOp(req.op, req.args ?? {});
+            if (trace) {
+                console.info(
+                    `pak bt ⇠ ${req.op} rc=${r.rc}${r.data ? ` len=${r.data.length}` : ""}`
+                );
+            }
+            return r;
         } catch (e: any) {
             const msg = String(e?.message ?? e);
+            if (this.verbose) {
+                console.info(`pak bt ⇠ ${req.op} threw: ${msg}`);
+            }
             if (/cancel|dismiss|choose/i.test(msg)) return { rc: PAK_ERR.CANCELLED };
             console.warn("pak btHost:", req.op, msg);
             return { rc: PAK_ERR.IO };
@@ -245,7 +493,9 @@ export class BtHost {
             case "isSupported": {
                 const ok =
                     a.feat === 1 ||
-                    (a.feat === 2 && !!btApi() && "watchAdvertisements" in (btApi() as any)) ||
+                    (a.feat === 2 &&
+                        !!(window as any).BluetoothDevice?.prototype
+                            ?.watchAdvertisements) ||
                     (a.feat === 4 && !!serialApi());
                 return { rc: 0, data: new Uint8Array([ok ? 1 : 0]) };
             }
@@ -276,7 +526,16 @@ export class BtHost {
             case "device.connect": {
                 const g = this.gattEntry(a.deviceId);
                 if (!g) return { rc: this.isSerial(a.deviceId) ? 0 : PAK_ERR.NO_CONNECTION };
-                if (!g.server?.connected) g.server = await g.device.gatt.connect();
+                const reconnected = !g.server?.connected;
+                if (reconnected) g.server = await g.device.gatt.connect();
+                // Discovery that ran during match may be partial; re-query.
+                g.services = null;
+                const services = await this.servicesOf(g);
+                if (this.verbose) {
+                    console.info(
+                        `pak bt ⇠ device.connect ${reconnected ? "reconnected" : "reused"} services=${services.length}`
+                    );
+                }
                 this.postEvent({ evType: BT_EVENT.SERVICES_DISCOVERED, deviceId: g.deviceId });
                 return { rc: 0, data: jsonPayload(await this.snapshotOf(g.deviceId)) };
             }
@@ -287,17 +546,25 @@ export class BtHost {
             }
             case "device.bond":
                 return { rc: 0 };
-            case "device.mfrData":
-                return { rc: 0 };
+            case "device.mfrData": {
+                const e = this.gatt.get(a.deviceId)?.mfr[a.index];
+                if (!e) return { rc: 0 };
+                return { rc: 0, data: mfrBlob(e) };
+            }
             case "service.get": {
                 const g = this.requireGatt(a.deviceId);
-                const svc = (await this.servicesOf(g))[a.index];
-                if (!svc) return { rc: 0 };
+                const item = (await this.serviceListFor(g))[a.index];
+                if (!item) return { rc: 0 };
+                if (this.verbose) {
+                    console.info(
+                        `pak bt ⇠ service.get index=${a.index} uuid=${item.uuid} ${item.svc ? "real" : "synthetic"}`
+                    );
+                }
                 return {
                     rc: 0,
                     data: jsonPayload({
-                        serviceId: `svc:${normUuid(svc.uuid)}@${a.deviceId}`,
-                        uuid: normUuid(svc.uuid),
+                        serviceId: `svc:${item.uuid}@${a.deviceId}`,
+                        uuid: item.uuid,
                         handle: 0,
                     }),
                 };
@@ -305,14 +572,56 @@ export class BtHost {
             case "characteristic.get": {
                 const g = this.charOwner(a.serviceId);
                 if (!g) return { rc: 0 };
-                const svc = (await this.servicesOf(g)).find((s) => `svc:${normUuid(s.uuid)}` === a.serviceId);
-                if (!svc) return { rc: 0 };
-                const chrs = await svc.getCharacteristics();
+                const find = async () => {
+                    const list = await this.serviceListFor(g);
+                    // a.serviceId carries the device suffix (svc:<uuid>@<dev>);
+                    // serviceListFor entries are bare uuids.
+                    return list.find(
+                        (s) => `svc:${s.uuid}@${g.deviceId}` === a.serviceId
+                    );
+                };
+                let item = await find();
+                let chrs: BtCharacteristic[] = [];
+                let reason = "no-item";
+                if (item?.svc) {
+                    chrs = await item.svc.getCharacteristics();
+                    if (!chrs.length) {
+                        // Chrome/BlueZ may still be discovering children for a
+                        // freshly connected device; force one refresh of the
+                        // service list and retry.
+                        g.services = null;
+                        item = await find();
+                        chrs = item?.svc
+                            ? await item.svc.getCharacteristics()
+                            : [];
+                        if (!chrs.length) {
+                            await sleep(500);
+                            g.services = null;
+                            item = await find();
+                            chrs = item?.svc
+                                ? await item.svc.getCharacteristics()
+                                : [];
+                            reason = "empty-after-retry";
+                        }
+                    }
+                } else if (item) {
+                    reason = "synthetic";
+                }
+                if (this.verbose) {
+                    const dump = chrs
+                        .map(
+                            (c) =>
+                                `${normUuid(c.uuid).slice(0, 8)}[${chrProps(c).join(",")}]`
+                        )
+                        .join(" ");
+                    console.info(
+                        `pak bt ⇠ characteristic.get index=${a.index} chars=${chrs.length}` +
+                            (chrs.length ? ` ${dump}` : ` reason=${reason}`)
+                    );
+                }
                 const chr = chrs[a.index];
                 if (!chr) return { rc: 0 };
-                const flags = Object.entries(chr.properties)
-                    .filter(([, v]) => v)
-                    .map(([k]) => k);
+                const flags = chrProps(chr);
                 const id = `chr:${normUuid(chr.uuid)}@${g.deviceId}`;
                 this.chars.set(id, this.chars.get(id) ?? { chr, queue: [], cached: chr.value ? dvBytes(chr.value) : null, notifying: false });
                 this.chars.get(id)!.chr = chr;
@@ -333,6 +642,7 @@ export class BtHost {
                 st.cached = dvBytes(v);
                 this.postEvent({
                     evType: BT_EVENT.GATT_CHAR_READ,
+                    deviceId: deviceIdOfChar(a.characteristicId),
                     characteristicId: a.characteristicId,
                     data: st.cached,
                 });
@@ -343,7 +653,11 @@ export class BtHost {
                 const bytes: Uint8Array = a.data;
                 if (st.chr.properties.write) await st.chr.writeValueWithResponse(bytes);
                 else await st.chr.writeValueWithoutResponse(bytes);
-                this.postEvent({ evType: BT_EVENT.GATT_CHAR_WRITTEN, characteristicId: a.characteristicId });
+                this.postEvent({
+                    evType: BT_EVENT.GATT_CHAR_WRITTEN,
+                    deviceId: deviceIdOfChar(a.characteristicId),
+                    characteristicId: a.characteristicId,
+                });
                 return { rc: 0 };
             }
             case "characteristic.cachedValue": {
@@ -365,7 +679,12 @@ export class BtHost {
                 return { rc: 0 };
             }
             case "characteristic.setCccd":
-                return { rc: 0 };
+                // Glue subscribe() only uses pak_bt_set_cccd: 1 = notify,
+                // 2 = indicate, both start notifications here.
+                return this.handleOp("characteristic.setWatching", {
+                    characteristicId: a.characteristicId,
+                    v: !!a.v,
+                });
             case "characteristic.watch": {
                 const st = this.requireChar(a.characteristicId);
                 if (!st.notifying) await this.handleOp("characteristic.setWatching", { characteristicId: a.characteristicId, v: true });
@@ -432,7 +751,7 @@ export class BtHost {
                 isClassic: false,
                 isConnected: connected,
                 isBonded: true,
-                name: g.device.name ?? "",
+                name: g.device.name || g.advName || "",
                 macAddress: g.deviceId,
                 btClass: 0x240404,
             });
@@ -477,12 +796,62 @@ export class BtHost {
         return g.services;
     }
 
+    /**
+     * Merged service list: advertisement UUIDs first (Canon/Nikon match
+     * getServiceUUID(0)), then grant UUIDs, then real GATT. Advertised UUIDs
+     * upgrade to the real service object when GATT has one, so
+     * characteristics stay reachable. On ad-less platforms (Linux) grant
+     * UUIDs the camera actually exposes in GATT come before blind grant
+     * order, so index 0 is the camera's real PRI (Canon Smart vs Remote).
+     */
+    private async serviceListFor(
+        g: GattEntry
+    ): Promise<{ uuid: string; svc: BtService | null }[]> {
+        let real: BtService[] = [];
+        try {
+            real = await this.servicesOf(g);
+        } catch (e) {
+            // Discovery is impossible right now (stale handle, radio hiccup).
+            // Advertise the known uuids as synthetic services so matching can
+            // still run - the failure resurfaces at device.connect.
+            console.warn(
+                "pak btHost: discovery failed, using advertised services:",
+                String(e)
+            );
+        }
+        const byUuid = new Map<string, BtService>();
+        for (const s of real) byUuid.set(normUuid(s.uuid), s);
+        const out: { uuid: string; svc: BtService | null }[] = [];
+        const push = (uuid: string): void => {
+            const n = normUuid(uuid);
+            const found = out.find((s) => s.uuid === n);
+            const svc = byUuid.get(n) ?? null;
+            if (found) {
+                if (svc) found.svc = svc;
+                return;
+            }
+            out.push({ uuid: n, svc });
+        };
+        for (const u of g.advUuids) push(u);
+        for (const u of g.grantUuids) {
+            if (byUuid.has(normUuid(u))) push(u);
+        }
+        for (const u of g.grantUuids) push(u);
+        for (const s of real) push(s.uuid);
+        return out;
+    }
+
     private async onCharValue(st: CharState, id: string): Promise<void> {
         if (!st.chr.value) return;
         const bytes = dvBytes(st.chr.value);
         st.cached = bytes;
         st.queue.push(bytes);
-        this.postEvent({ evType: BT_EVENT.GATT_CHAR_CHANGED, characteristicId: id, data: bytes });
+        this.postEvent({
+            evType: BT_EVENT.GATT_CHAR_CHANGED,
+            deviceId: deviceIdOfChar(id),
+            characteristicId: id,
+            data: bytes,
+        });
     }
 
     private serialLive(s: SerialEntry): boolean {
@@ -492,6 +861,9 @@ export class BtHost {
     private dropSerial(s: SerialEntry): void {
         if (!s.open) return;
         s.open = false;
+        if (this.verbose) {
+            console.info(`pak bt ⇠ serial disconnected ${s.deviceId}`);
+        }
         this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: s.deviceId });
     }
 
@@ -693,6 +1065,52 @@ function u32(v: number): Uint8Array {
     const b = new ArrayBuffer(4);
     new DataView(b).setInt32(0, v, true);
     return new Uint8Array(b);
+}
+
+/** "chr:uuid@dev:xyz" -> "dev:xyz". */
+function deviceIdOfChar(characteristicId: string): string | undefined {
+    return characteristicId.split("@")[1];
+}
+
+/** Compact single-line arg summary for the ?verbose op trace. */
+function summarizeArgs(args: any): string {
+    if (!args || typeof args !== "object") return "";
+    const parts: string[] = [];
+    for (const [k, v] of Object.entries(args)) {
+        if (v instanceof Uint8Array) {
+            const head = Array.from(v.slice(0, 8))
+                .map((b) => b.toString(16).padStart(2, "0"))
+                .join(" ");
+            parts.push(`${k}=[${head}${v.length > 8 ? " …" : ""}] (${v.length}b)`);
+        } else if (
+            typeof v === "string" ||
+            typeof v === "number" ||
+            typeof v === "boolean"
+        ) {
+            parts.push(`${k}=${v}`);
+        }
+    }
+    return parts.join(" ");
+}
+
+/**
+ * Workaround 2 (see libfurble.md §9): Chrome can report a writable
+ * characteristic as writeWithoutResponse-only, but furble's canWrite()
+ * (lib code, BLE_GATT_CHR_F_WRITE gate) would silently refuse it. The
+ * write op below already picks with/without response transparently, so
+ * surface "write" to the module whenever the radio can write at all.
+ */
+function chrProps(c: BtCharacteristic): string[] {
+    const props = Object.entries(c.properties)
+        .filter(([, v]) => v)
+        .map(([k]) => k);
+    if (
+        !props.includes("write") &&
+        (c.properties.write || c.properties.writeWithoutResponse)
+    ) {
+        props.push("write");
+    }
+    return props;
 }
 
 function sleep(ms: number): Promise<void> {
