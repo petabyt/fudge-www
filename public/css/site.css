@@ -182,6 +182,26 @@ nav a:hover,
   }
 }
 
+/* target page hero: same photo treatment, shorter band, centered content.
+   The photo comes from the page via inline --bg-image. */
+.target-hero {
+  min-height: 60svh;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  padding: 4rem 1.25rem 3rem;
+  background:
+    linear-gradient(
+      to bottom,
+      var(--bg) 8%,
+      color-mix(in srgb, var(--bg) 82%, transparent) 42%,
+      transparent 82%
+    ),
+    var(--bg-image) center / cover no-repeat;
+  background-color: #bfc5b287;
+}
+
 .hero h1 {
   font-size: clamp(1.8rem, 5vw, 3rem);
   margin: 0;
@@ -261,11 +281,31 @@ nav a:hover,
   font-size: 0.95rem;
 }
 
+/* optional feature icon atop a card (build-time inlined SVG) */
+.cards .card-icon svg {
+  display: block;
+  width: 32px;
+  height: 32px;
+  fill: currentColor;
+}
+
+.cards .card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.75rem 0;
+}
+
+.cards .card-head h3 {
+  margin: 0;
+}
+
 .cards aside:nth-child(1) {
   border-top-color: var(--green);
 }
 
-.cards aside:nth-child(1) h3 {
+.cards aside:nth-child(1) h3,
+.cards aside:nth-child(1) .card-icon {
   color: var(--green-fg);
 }
 
@@ -273,7 +313,8 @@ nav a:hover,
   border-top-color: var(--accent);
 }
 
-.cards aside:nth-child(2) h3 {
+.cards aside:nth-child(2) h3,
+.cards aside:nth-child(2) .card-icon {
   color: var(--accent);
 }
 
@@ -281,13 +322,19 @@ nav a:hover,
   border-top-color: var(--gold);
 }
 
-.cards aside:nth-child(3) h3 {
+.cards aside:nth-child(3) h3,
+.cards aside:nth-child(3) .card-icon {
   color: var(--gold-fg);
 }
 
 .feature {
   padding: 2.5rem 1.25rem;
   border-top: 4px solid var(--border-strong);
+}
+
+/* optional full-width closing rule (e.g. before an article column) */
+.feature.rule-bottom {
+  border-bottom: 4px solid var(--border-strong);
 }
 
 .feature .wrap {
@@ -336,8 +383,14 @@ input:not([type="checkbox"]):not([type="range"]),
   background: var(--surface);
   color: inherit;
   font: inherit;
-  padding: 0.35rem 0.75rem;
   cursor: pointer;
+}
+
+/* .btn sets its own (larger) padding below */
+button,
+select,
+input:not([type="checkbox"]):not([type="range"]) {
+  padding: 0.35rem 0.75rem;
 }
 
 button:hover,

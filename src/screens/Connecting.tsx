@@ -137,7 +137,7 @@ export function SetupPicker({ group, onBack, onProceed }: SetupPickerProps) {
 
 /** Where index.astro's download section points; the app itself is built from
  * libpak/android. */
-const APP_URL = "https://gitlab.futo.org/daniel/fantasyfudge";
+const APP_URL = "https://github.com/petabyt/fantasyfudge";
 
 interface UnsupportedTargetProps {
     company?: string;
@@ -234,7 +234,7 @@ export function Connecting({
             {phase === "failed" && error ? (
                 <p class="app-error">Error: {error}</p>
             ) : phase === "picker" ? (
-                <div>
+                <div class="app-picker-note">
                     Browser needs a click to open the device picker.{" "}
                     <div class="app-btn" onClick={onRetry}>Choose device</div>
                 </div>
@@ -252,7 +252,6 @@ export function Connecting({
                     />
                 </div>
             )}
-            {phase === "loading" && <p class="app-muted">Loading module...</p>}
             <div class="app-console" ref={logBoxRef}>
                 {logs.map((l, i) => (
                     <div key={i}>{l}</div>

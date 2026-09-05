@@ -18,7 +18,9 @@ export interface PakBluetoothFilter {
     mfgData?: string;
     mfgDataMask?: string;
     /** RFCOMM/SPP classic target — wizard uses Web Serial, not Web Bluetooth.
-     * serviceUuids are Bluetooth service class IDs for requestPort. */
+     * rfcommUuids are Bluetooth service class UUIDs for requestPort
+     * (same semantics as serviceUuids for classic filters). */
+    rfcommUuids?: string[];
     classic?: boolean;
     /** The device must be bonded to the host before the in-browser session:
      * on platforms where mid-session pairing is unsafe (Linux/Chromium
@@ -77,7 +79,7 @@ export function parseHexBytes(s: string): Uint8Array {
 }
 
 /**
- * Build requestDevice() filters from a target's bluetoothFilter list: one
+ * Build requestDevice() filters from a target's bluetoothFilters list: one
  * filter per service UUID (Web Bluetooth ORs entries but ANDs members, and
  * Fuji Basic advertises only one of its service UUIDs at a time), a
  * namePrefix entry for plain "Xxx.*" patterns, and manufacturerData entries
@@ -208,7 +210,7 @@ export interface PakTarget {
     summary?: string;
     products?: string[];
     setupOptions?: PakSetupOption[];
-    bluetoothFilter?: PakBluetoothFilter[];
+    bluetoothFilters?: PakBluetoothFilter[];
     /** GATT services the module uses beyond its discovery filters; unioned
      * into requestDevice.optionalServices (Chromium SecurityErrors access
      * to anything outside that allow-list). */
@@ -251,11 +253,26 @@ export function targetCompany(t: PakTarget, m: PakModuleManifest): string {
 /** Transports this target can use, from filters and setup options. */
 export function targetTransports(t: PakTarget): number[] {
     const s = new Set<number>();
-    if (t.bluetoothFilter?.length) s.add(PakTransport.BLUETOOTH);
+    if (t.bluetoothFilters?.length) s.add(PakTransport.BLUETOOTH);
     if (t.usbFilter) s.add(PakTransport.USB);
     if (t.wifiFilter) s.add(PakTransport.WIFI_AP);
     for (const o of t.setupOptions ?? []) s.add(o.transport);
     return [...s];
+}
+
+/** Union of serviceUuids + rfcommUuids across a target's filters. For
+ * classic (RFCOMM/SPP) filters rfcommUuids are the Bluetooth service class
+ * UUIDs Web Serial filters on; serviceUuids serve the same role there, so
+ * they share one pool. */
+export function filterServiceUuids(filters: PakBluetoothFilter[]): string[] {
+    const out: string[] = [];
+    for (const f of filters) {
+        for (const u of [...(f.serviceUuids ?? []), ...(f.rfcommUuids ?? [])]) {
+            const n = normUuid(u);
+            if (!out.includes(n)) out.push(n);
+        }
+    }
+    return out;
 }
 
 export interface TargetMember {
@@ -330,11 +347,14 @@ export function webDemoRunnable(m: PakModuleManifest): boolean {
     return m.moduleType !== "js";
 }
 
-/** Wi-Fi (hotspot) and local-network/UDP transports need the Android app —
- * a browser can't join an AP or speak the LAN protocol. */
+/** Transports the web demo can't do: Wi-Fi (hotspot) and local-network/UDP
+ * need the Android app (a browser can't join an AP or speak the LAN
+ * protocol), and USB has no WebUSB radio wired up. */
 export function webDemoTransport(transport: number): boolean {
     return (
         transport !== PakTransport.WIFI_AP &&
+        transport !== PakTransport.USB &&
+        transport !== PakTransport.USB_DEVICE_MODE &&
         transport !== PakTransport.HOST_WIFI_AP &&
         transport !== PakTransport.LOCAL_NETWORK_UDP
     );

@@ -7,7 +7,9 @@ TS syntax in .mjs). site = https://fudge.fm, base = /. Deployed on Cloudflare Pa
 
 Structure:
 - src/pages/: index.astro (home), help.md (markdown via Page.astro), app.astro (libpak module loader
-  island, client:only="preact" — App touches window during render so it cannot be SSR'd), supported.astro
+  island, client:only="preact" — App touches window during render so it cannot be SSR'd), supported.astro,
+  targets/fujifilm.astro (target page), targets/fujifilm2.astro (PROTOTYPE redesign of the fujifilm
+  page — not in sitemap.xml, delete when the redesign is promoted)
 - src/layouts/: Base.astro (m.css nav/footer shell; nav is hardcoded here), Page.astro (article wrapper)
 - src/components/App.tsx: demo UI (Preact) — connection wizard
   (target grid grouped by company+deviceType, then transport picker with a
@@ -25,7 +27,7 @@ Structure:
   interactive widgets ride setSetting -> on_setting_changed; graph points decoded worker-side.
 - src/backend/: shared core.
   - libpak.ts: dependency-free enums/constants mirrored from libpak/include/*.h
-    (WidgetType, PakScreen, PakTransport) — the single definition shared by
+    (WidgetType, WidgetGroup, PakScreen, PakTransport) — the single definition shared by
     src/backend internals and the UI bundle.
   - frontend.ts: Frontend class (main thread). Spawns moduleWorker, creates one MessageChannel +
     SharedArrayBuffer per session (both transferred in the init message), hosts the BtHost, forwards
@@ -39,13 +41,22 @@ Structure:
   - runtime.ts: env-agnostic wasm host (hand-built env + wasi_snapshot_preview1 imports). ModuleOptions
     accepts `bridge` (ModuleBridge) — absent (plain Node) every pak_bt_* degrades to PAK_ERR_UNSUPPORTED.
     Owns a free-list allocator over host scratch memory (alloc/free) for BT handle structs.
+    Connect semantics: a module without on_try_connect_bluetooth gets NO_CONNECTION from
+    tryConnectBluetooth (callFn maps NULL handlers to 0 — hasCallback() guards the connect family,
+    so the findConnection fallback runs), and on_try_connect_bluetooth receives a NULL `saved`
+    pointer on fresh connections (buildSavedConnection only materializes a struct for real saved
+    records; aux_data = 0 for keyless saves).
     NOTE: clang >= 17 lowers wasm32 variadic calls to (fmt, pointer-to-args-in-linear-memory); log
     handlers read varargs from memory accordingly (countConversions bounds the read).
-  - structs.ts: ALL wasm32 struct layouts + codecs in one place (PakModule, widgets, file metadata,
-    PakSavedConnection, PakBt*/PakGatt*), each a plain TS class mirroring libpak/include/*.h with
+  - structs.ts: ALL wasm32 struct layouts + codecs in one place (PakModule, widgets, file metadata,    PakSavedConnection, PakBt*/PakGatt*), each a plain TS class mirroring libpak/include/*.h with
     explicit sequential read()/write() driven by private Reader/Writer cursors (cursor.align()
-    marks where clang pads; PakBt*/PakGatt* `priv` is skipped — handles are mirrored host-side).
+    marks where clang pads; PakBt*/PakGatt* `priv` is skipped — handles are mirrored host-side;
+    libpak's `_pad_pointer` is a zero-length array on wasm32, so removing it changes nothing
+    there). PakWidget (32B: title, group enum, disabled, type, union) carries NO name — the name
+    rides as a separate argument on pak_rt_set_widget (NULL widget = delete) and
+    on_setting_changed; decodeWidget()/writeSettingWidget() take/expect it accordingly.
     Also owns the exported MemIO linear-memory accessor; views are re-created per call because
+    memory.grow() detaches.
     memory.grow() detaches.
   - moduleBridge.ts: wire protocol + transports. One 64 KB SAB per session laid out as
     [readyFlag i32][respSeq u32][status i32][rc i32][payloadLen u32][payload <=16 KB]. Requests ride
@@ -72,22 +83,41 @@ Structure:
 - src/manifests.ts: typed re-export of virtual:pak-manifests (types declared in src/env.d.ts).
 - public/: static assets only (css/site.css — small custom stylesheet, no framework, no JS; images,
   favicon, _headers for Cloudflare Pages). Design rules: rectangular everything (no border-radius
-  anywhere), 4px borders on blocks/controls, dark theme #22272e, nav is pure flexbox (wraps, no JS).
+  anywhere), 4px borders on blocks/controls, nav is pure flexbox (wraps, no JS). Theme: neutral
+  gray palette as CSS vars in site.css :root (--bg/--surface/--surface-hover/...), automatic
+  light mode via prefers-color-scheme (no manual toggle, no JS); dark = plain grays (#242424 bg,
+  #2e2e2e surface) with hover LIGHTER and :active lighter still; light mode flips the hover/active
+  direction (darker); the nav bar steps down from the page (--nav-bg #1a1a1a dark / #e2e2e2 light);
+  consoles (.app-console/.app-cmd/.app-dump-input) stay dark in both themes;
+  accents (blue links, gold warn, red error, green) keep their hues, light mode re-tints the
+  tinted-bg variants pastel. app.css duplicates no palette — it consumes the same vars.
 - modules/: device module blobs (json manifests + js/wasm), NOT in public/. Served by the pakModules()
   plugin in astro.config.ts (dev middleware with application/wasm MIME + build copy into dist/modules/).
   Manifests with "isDraft": true are experimental (flagged in UI). Convention: wasm blob for a manifest
   is named <id>.wasm next to <id>.json — temporary shim: wasmBlobName() derives it from modulePath
   instead ("libfoo.so" -> "foo.wasm") until blobs are renamed. Manifests may use singular "target" or
-  "targets" array; normalize via manifestTargets(). Targets with no bluetoothFilter skip the radio
+  "targets" array; normalize via manifestTargets(). Targets declare
+  "bluetoothFilters" (plural, Android schema; rfcommUuids = classic service
+  class UUIDs pooled with serviceUuids via filterServiceUuids for the Web
+  Serial path). Targets with no bluetoothFilters skip the radio
   pairing dialog entirely (dummy fakes its connection via on_find_connection); with filters the
   wizard pairs - classic:true (or SPP 0x1101) -> Web Serial requestPort with serviceUuids as
   allowedBluetoothServiceClassIds; otherwise serviceUuids -> BLE services, plain "Xxx.*"
   namePattern -> namePrefix, accept-all if a filter object has no mappable fields. Idle ticks
   start only after connect (tryConnectBluetooth / findConnection) returns 0.
-- nothing-buds/: source + notes for the CMF earbuds module (protocol captures in notes.md; build dir
-  produces modules/nothing.wasm via the toolchain below).
-- libpak/: native C source of truth (CMake + Makefile + toolchain/) that produces the .wasm modules and
-  the Android app. Own repo layout, not part of the site build.
+- Native module sources live as upstream copies synced from the fantasyfudge
+  checkout (`make copy`; the `make env` container mounts them at /libpak,
+  /dummy, /libfurble, /ptp2 — the Makefile is the user's file). They are not
+  part of the site build:
+  - libpak/: native C source of truth (CMake + Makefile + toolchain/) that
+    produces the .wasm modules and the Android app.
+  - dummy/: dummymod source — fakes its whole connection, and ships JPEG
+    thumbnail assets (dummythumb.h / my_thumbnail.jpg) exercised via
+    on_request_file_thumbnail.
+  - libfurble/: furble module (lib/ + glue/) plus the ESP32 PlatformIO
+    firmware and web-installer; only glue/ is edited here (see libfurble.md).
+  - ptp2/: gphoto2-based PTP module; not copied into this workspace —
+    modules/ptp2.* ships prebuilt.
 
 Compile-time manifests: all modules/*.json are embedded at build time by the pakManifests() plugin in
 astro.config.ts as the virtual module "virtual:pak-manifests" (array of manifests, each tagged with an
@@ -103,9 +133,12 @@ return PAK_ERR_UNSUPPORTED (single console hint).
 Commands:
 - npm run dev / build / preview: astro dev server (:4321), static build to dist/, serve dist/
 - npm run cli: tsc -p tsconfig.node.json -> dist-cli/ then node dist-cli/cli.js [path/to.wasm]
-  [--setup=x]; auto-discovers first sorted *.wasm in modules/, runs init() + tryConnectBluetooth(1)
-  (findConnection fallback) + runTest(1); exit 0 only if they return 0. CLI always wires
-  localBridge(simBackend()).
+  [--setup=x] [--all]; single-module mode auto-discovers first sorted *.wasm in modules/, runs
+  init() + tryConnectBluetooth(1) (findConnection fallback) + runTest(1); exit 0 only if they
+  return 0. --all instead loads + init() + free_module() EVERY modules/*.json wasm module
+  (JS manifests skipped, missing blobs counted as failures; NULL/unimplemented (-6) init/free
+  handlers tolerated, other non-zero rc fails) and exits 1 if anything failed. CLI always wires
+  localBridge(simBackend()) and passes clientName "pak-cli".
 - npm run test: tsc -p tsconfig.test.json -> dist-test/ then node --test; covers moduleBridge wire
   semantics and the headless module flow against sim.ts.
 - npm run typecheck (web, tsconfig.json) / typecheck:node (tsconfig.node.json)
@@ -120,14 +153,37 @@ always use them in src/backend/). cli.ts resolves ../modules relative to its own
 Bluetooth limitations (web platform):
 - No scan/enumeration without user gesture: devices exist only after "Connect device"; BONDED filter =
   granted set, CONNECTED = live gatt/port connection.
-- Manifest filters: classic:true (or SPP UUID 00001101-...) open the Web Serial picker with
-  serviceUuids as allowedBluetoothServiceClassIds (required or Bluetooth RFCOMM ports are hidden).
-  Otherwise serviceUuids -> requestDevice services, plain "Xxx.*" namePattern -> namePrefix.
-  mfgData/mfgDataMask are not applied yet.
+- Manifest filters: requestDevice gets one OR filter per service UUID, plus namePrefix for plain
+  "Xxx.*"/"Xxx*" namePatterns and manufacturerData filters for mfgData/mfgDataMask (cid = first two
+  bytes LE, dataPrefix/mask apply after it). optionalServices = filter UUIDs ∪ target
+  usedGattServiceUuids; optionalManufacturerData = cids from mfgData filters (Chromium gates
+  advertisementreceived mfr data on it). classic:true (or SPP 00001101-...) routes to Web Serial with
+  allowedBluetoothServiceClassIds. On Linux the BLE picker always uses acceptAllDevices
+  (bluetoothd crashes on multi-UUID discovery filters); other platforms use the manifest filters.
+- Advertisements: capture via watchAdvertisements right after requestDevice (8 s timeout, best-effort).
+  Linux Chromium/BlueZ: the API resolves but advertisementreceived never fires, and bluetoothd
+  crashes on multi-UUID filters — capture is skipped entirely there (isLinuxPlatform(), shared
+  with the accept-all picker rule) and the picker log fires immediately. Targets with
+  requiresFullMfgData: true (module identity/pairing needs the mfr blob, e.g. Fuji token, Sony mode22)
+  then open a dialog to paste a BlueZ `busctl ... GetManagedObjects` dump (parsed by src/backend/
+  advdump.ts) which is ingested as if received over the air.
 - pak_bt_device_create_bond is a no-op success (web pairs implicitly); CCCD writes map to notification
-  state; manufacturer data returns empty (watchAdvertisements integration pending); characteristic
-  mtu reported as fixed upper bound; classic sockets require Chrome desktop + OS pairing.
+  state (pak_bt_set_cccd routes to start/stopNotifications); manufacturer data blobs are cid-LE +
+  payload; characteristic mtu reported as fixed upper bound; classic sockets require Chrome desktop +
+  OS pairing.
 - Socket reads block up to 10 s (POSIX-ish semantics; rc >0 bytes, 0 none, <0 error).
 
-Known gap: ptp2.wasm is threads-built (pinned shared memory) and crashes instantiation until rebuilt
-non-threads by the user. Out of scope here.
+runtime.ts stubs every env/wasi import modules built with toolchain/shim_sockets.h expect:
+env socket/setsockopt/bind/listen/connect/getsockname/recvfrom/sendto -> -1, wasi sock_* +
+fd_read -> errno 58 (NOSYS), fd_prestat_get/dir_name -> 8 (BADF), fd_fdstat_set_flags -> 0.
+pak_verbose_log/pak_error log via the normal events; pak_rt_set_download_stats is a no-op;
+pak_wifi_* / pak_rt_add_wifi_connection degrade to UNSUPPORTED. With this, `npm run cli -- --all`
+passes for every wasm module (dummy, furble, goveelife, libfuji, nothing, ptp2).
+
+Setup-option transport gating: wizard choices call webDemoChoice() (manifest.ts) — webDemoRunnable
+&& (id "dummy" bypass || webDemoTransport). dummymod fakes its whole connection via
+on_find_connection, so its WIFI_AP/USB option labels never block the web demo. toolchain.cmake
+defaults to plain wasm32-wasip1 (unshared memory; threads-built blobs can't instantiate in the web
+runtime), so dummy.wasm and furble.wasm need no per-target overrides — configure with
+-DCMAKE_PROJECT_INCLUDE=toolchain/pakrt.cmake (dummy also -DMAKE_EXECUTABLE=1); output copied to
+modules/. The shipped dummy source also serves a JPEG thumbnail via dummythumb.h/my_thumbnail.jpg.

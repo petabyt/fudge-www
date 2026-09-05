@@ -1,17 +1,16 @@
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Frontend } from "../backend/frontend";
-import { PakScreen, WidgetType } from "../backend/libpak.js";
+import { isLinuxPlatform } from "../backend/platform";
+import { PakScreen, PakTransport, WidgetType } from "../backend/libpak.js";
 import { manifests } from "../manifests";
 import {
     bondRequiredUuids,
     findGroup,
     groupChoices,
     manifestTargets,
-    targetTransports,
     webDemoChoice,
     webDemoRunnable,
-    webDemoTransport,
     wasmBlobName,
     type PakModuleManifest,
     type PakTarget,
@@ -38,6 +37,10 @@ import { deviceNoun, type DecodedWidget } from "./types";
 const base = import.meta.env.BASE_URL;
 const CONNECT_JOB = 1;
 
+/** Linux bluetoothd crashes on multi-UUID discovery filters, so the BLE
+ * picker always runs accept-all there. */
+const NO_FILTER = isLinuxPlatform();
+
 type Step = "target" | "transport" | "connecting" | "dashboard";
 
 interface Selection {
@@ -55,6 +58,18 @@ interface Selection {
 interface Route {
     sel: Selection;
     screen?: "transport" | "option" | "connecting" | "dashboard";
+}
+
+/** Transport a selection effectively uses: explicit ?transport=, else the
+ * setup option's declared transport (covers option-only deep links). */
+function effectiveTransport(
+    sel: Selection,
+    t: PakTarget | undefined
+): number | undefined {
+    return (
+        sel.transport ??
+        t?.setupOptions?.find((o) => o.name === sel.setupOption)?.transport
+    );
 }
 
 function parseRoute(search: string): Route {
@@ -173,17 +188,19 @@ function lastConnected(ts: number): string {
     return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
-/** Icon + transport chips for a saved-device row (target from its record). */
+/** Icon + the transport the saved record was connected through. */
 function SavedTargetBits({ rec }: { rec: SavedDevice }) {
-    const m = manifests.find((x) => x.id === rec.manifestId);
-    const t = m ? manifestTargets(m)[rec.targetIndex] : undefined;
-    const transports = [...new Set(targetTransports(t ?? ({} as PakTarget)))];
     return (
         <>
-            <DeviceIcon deviceType={t?.deviceType} class="app-saved-icon" />
-            {transports.map((tr) => (
-                <TransportIcon key={tr} transport={tr} class="app-saved-ticon" />
-            ))}
+            <DeviceIcon
+                deviceType={
+                    manifests.find((x) => x.id === rec.manifestId)?.targets?.[
+                        rec.targetIndex
+                    ]?.deviceType
+                }
+                class="app-saved-icon"
+            />
+            <TransportIcon transport={rec.transport} class="app-saved-ticon" />
         </>
     );
 }
@@ -211,11 +228,6 @@ export default function App() {
     const forceCancelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const seqRef = useRef(0);
     const sessionLiveRef = useRef(false);
-    // Read once: wizard pushState transitions rewrite the URL and would drop
-    // the param, and a retry must keep the flag.
-    const noFilterRef = useRef(
-        new URLSearchParams(window.location.search).has("nofilter")
-    );
     /** Active BlueZ dump request (requiresFullMfgData targets, Linux). */
     const [dumpReq, setDumpReq] = useState<{
         deviceId: string;
@@ -343,8 +355,13 @@ export default function App() {
                 break;
             }
             case "widget": {
-                const w = payload as DecodedWidget;
-                setWidgets((prev) => new Map(prev).set(w.name, w));
+                const p = payload as DecodedWidget & { deleted?: true };
+                setWidgets((prev) => {
+                    const next = new Map(prev);
+                    if (p.deleted) next.delete(p.name);
+                    else next.set(p.name, p);
+                    return next;
+                });
                 break;
             }
             case "screen": {
@@ -380,6 +397,8 @@ export default function App() {
                             ? Math.max(0, targets.indexOf(target))
                             : 0,
                         setupOption: sel.setupOption,
+                        transport:
+                            sel.transport ?? PakTransport.BLUETOOTH,
                     });
                     refreshSaved();
                 }
@@ -442,7 +461,7 @@ export default function App() {
         // in-gesture picker when the device is no longer granted. Targets
         // with no bluetooth filter (e.g. the dummy module) have nothing to
         // pick - skip pairing and fall straight through to on_find_connection.
-        const disc = t.bluetoothFilter ?? [];
+        const disc = t.bluetoothFilters ?? [];
         let savedUsed: SavedDevice | undefined;
         if (!disc.length) {
             appendLog("[connect] no device filter - skipping pairing");
@@ -464,14 +483,22 @@ export default function App() {
                 }
             }
             if (!savedUsed) {
-            if (noFilterRef.current) {
+            if (NO_FILTER) {
                 appendLog("[connect] picker filters disabled (accept-all)");
             }
             try {
                 const grant = await client.connectBluetooth(
                     disc,
                     t.usedGattServiceUuids ?? [],
-                    { acceptAllDevices: noFilterRef.current }
+                    {
+                        acceptAllDevices: NO_FILTER,
+                        onPicked: (name) =>
+                            appendLog(
+                                name
+                                    ? `[connect] requesting access to "${name}"...`
+                                    : "[connect] requesting access to device..."
+                            ),
+                    }
                 );
                 if (runIdRef.current !== runId) return;
                 appendLog("[connect] device granted");
@@ -700,7 +727,7 @@ export default function App() {
         if (
             m &&
             t &&
-            webDemoChoice(m, route.sel.transport ?? 0) &&
+            webDemoChoice(m, effectiveTransport(route.sel, t) ?? 0) &&
             viewStep(route) === "connecting"
         ) {
             autoStartedRef.current = true;
@@ -828,7 +855,7 @@ export default function App() {
             });
             return;
         }
-        const flagged = bondRequiredUuids(target?.bluetoothFilter ?? []);
+        const flagged = bondRequiredUuids(target?.bluetoothFilters ?? []);
         const needsBond =
             dumpReq.bondNotice || flagged.some((u) => advUuids.includes(u));
         if (needsBond && !bonded) {
@@ -909,13 +936,14 @@ export default function App() {
         leaveToGrid();
     };
 
-    // Unsupported (JS) targets: the dialog is derived from the selection, not
-    // a step of its own, so Back from it works like any other screen.
+    // Unsupported (JS / no-web-radio) targets: the dialog is derived from the
+    // selection, not a step of its own, so Back from it works like any other
+    // screen.
     const unsupported =
         step !== "target" &&
         !!manifest &&
         !!target &&
-        !webDemoChoice(manifest, sel.transport ?? 0);
+        !webDemoChoice(manifest, effectiveTransport(sel, target) ?? 0);
     if (unsupported && target && manifest) {
         return (
             <div class="app-wrap">

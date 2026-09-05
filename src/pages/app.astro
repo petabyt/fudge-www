@@ -1,10 +1,47 @@
 ---
 import Base from "../layouts/Base.astro";
 import App from "../components/App";
+
 ---
 
 <Base
-  title="Fudge Browser Client"
+  title="Fudge Web - Connect to cameras and earbuds in right in your browser"
+  description="Connect to your your Fujifilm cameras, earbuds, and more right in your browser. No download required."
+  keywords={[
+    "browser camera remote",
+    "fujifilm bluetooth",
+    "web bluetooth",
+    "shutter release",
+    "intervalometer",
+    "webassembly",
+    "online",
+  ]}
+  ogImage="/images/pixel9-xt30.jpg"
+  ogImageWidth={1852}
+  ogImageHeight={1333}
+  ldJson={{
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "Fudge Web",
+    description:
+      "Try Fudge right in your browser: connect to your Fujifilm camera over Bluetooth, trigger the shutter, run an intervalometer and download photos.",
+    url: "https://fudge.fm/app/",
+    applicationCategory: "UtilitiesApplication",
+    operatingSystem: "Web Browser",
+    browserRequirements: "Requires Web Bluetooth or Web Serial support",
+    author: {
+      "@type": "Person",
+      name: "Daniel Cook",
+      url: "https://danielc.dev/",
+    },
+    featureList: [
+      "Connect to Fujifilm cameras over Bluetooth",
+      "Remote shutter release and focus",
+      "Intervalometer",
+      "Wireless photo download",
+    ],
+    screenshot: "https://fudge.fm/images/pixel9-xt30.jpg",
+  }}
   css={["/css/app.css"]}
   importMap={{ "pak:runtime": "/jsapi.js", "pak:bt": "/jsapi.js" }}
 >

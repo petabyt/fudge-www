@@ -6,9 +6,13 @@ import {
     bleOptionalServices,
     blePickerFilters,
     bondRequiredUuids,
+    filterServiceUuids,
     groupChoices,
     mfrBlob,
     mfrEntriesFromAdvertisement,
+    radioForFilter,
+    webDemoChoice,
+    webDemoTransport,
     type PakModuleManifest,
     type PakTarget,
     type TargetGroup,
@@ -58,7 +62,7 @@ describe("groupChoices", () => {
                 target: {
                     deviceType: "earbuds",
                     company: "Nothing",
-                    bluetoothFilter: [{ classic: true }],
+                    bluetoothFilters: [{ classic: true }],
                 },
             },
         ]);
@@ -99,7 +103,7 @@ describe("groupChoices", () => {
                 target: {
                     deviceType: "professional-camera",
                     company: "Fujifilm",
-                    bluetoothFilter: [{ serviceUuids: ["117c4142-edd4-4c77-8696-dd18eebb770a"] }],
+                    bluetoothFilters: [{ serviceUuids: ["117c4142-edd4-4c77-8696-dd18eebb770a"] }],
                 },
             },
             {
@@ -108,7 +112,7 @@ describe("groupChoices", () => {
                 target: {
                     deviceType: "professional-camera",
                     company: "Fujifilm",
-                    bluetoothFilter: [{ serviceUuids: ["117c4142-edd4-4c77-8696-dd18eebb770a"] }],
+                    bluetoothFilters: [{ serviceUuids: ["117c4142-edd4-4c77-8696-dd18eebb770a"] }],
                     wifiFilter: { ssidPattern: "FUJIFILM-.*" },
                 },
             },
@@ -121,6 +125,21 @@ describe("groupChoices", () => {
                 ["libfuji", PakTransport.BLUETOOTH],
                 ["libfuji", PakTransport.WIFI_AP],
             ]
+        );
+    });
+
+    it("collects rfcommUuids into the classic service uuid pool", () => {
+        const RFCOMM = "aeac4a03-dff5-498f-843a-34487cf133eb";
+        const filters = [{ rfcommUuids: [RFCOMM], classic: true }];
+        assert.deepEqual(filterServiceUuids(filters), [RFCOMM]);
+        assert.equal(
+            radioForFilter({
+                serviceUuids: filterServiceUuids(filters),
+                classic: true,
+                hasBle: true,
+                hasSerial: true,
+            }),
+            "classic"
         );
     });
 });
@@ -223,6 +242,26 @@ describe("bleOptionalManufacturerData", () => {
     });
 });
 
+describe("webDemo gating", () => {
+    it("blocks transports the web runtime has no radio for", () => {
+        assert.equal(webDemoTransport(PakTransport.BLUETOOTH), true);
+        assert.equal(webDemoTransport(PakTransport.USB), false);
+        assert.equal(webDemoTransport(PakTransport.WIFI_AP), false);
+        assert.equal(webDemoTransport(PakTransport.USB_DEVICE_MODE), false);
+        assert.equal(webDemoTransport(PakTransport.HOST_WIFI_AP), false);
+        assert.equal(webDemoTransport(PakTransport.LOCAL_NETWORK_UDP), false);
+    });
+
+    it("blocks USB for real modules but dummymod bypasses everything", () => {
+        const libfuji = { id: "libfuji", moduleType: "so" } as PakModuleManifest;
+        const dummy = { id: "dummy", moduleType: "so" } as PakModuleManifest;
+        assert.equal(webDemoChoice(libfuji, PakTransport.USB), false);
+        assert.equal(webDemoChoice(libfuji, PakTransport.BLUETOOTH), true);
+        assert.equal(webDemoChoice(dummy, PakTransport.USB), true);
+        assert.equal(webDemoChoice(dummy, PakTransport.WIFI_AP), true);
+    });
+});
+
 describe("furble.json contract", () => {
     const FURBLE = JSON.parse(
         readFileSync(new URL("../../modules/furble.json", import.meta.url), "utf8")
@@ -241,7 +280,7 @@ describe("furble.json contract", () => {
 
     it("pairs each Fuji service filter with the Fuji cid", () => {
         assert.ok(
-            byCompany.Fujifilm.bluetoothFilter.every(
+            byCompany.Fujifilm.bluetoothFilters.every(
                 (f: any) =>
                     f.serviceUuids?.length === 1 &&
                     f.mfgData === "0xd8,0x04" &&
@@ -251,14 +290,14 @@ describe("furble.json contract", () => {
     });
 
     it("flags only the Secure service filter as bond-requiring", () => {
-        const flagged = byCompany.Fujifilm.bluetoothFilter.filter(
+        const flagged = byCompany.Fujifilm.bluetoothFilters.filter(
             (f: any) => f.requiresBond
         );
         assert.deepEqual(
             flagged.map((f: any) => f.serviceUuids?.[0]),
             ["a9d2b304-e8d6-4902-8336-352b772d7597"]
         );
-        assert.deepEqual(bondRequiredUuids(byCompany.Fujifilm.bluetoothFilter), [
+        assert.deepEqual(bondRequiredUuids(byCompany.Fujifilm.bluetoothFilters), [
             "a9d2b304-e8d6-4902-8336-352b772d7597",
         ]);
     });

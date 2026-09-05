@@ -13,6 +13,11 @@ export enum WidgetType {
     Graph,
 }
 
+/** enum WidgetGroup (libpak/include/runtime.h) */
+export enum WidgetGroup {
+    Default = 0,
+}
+
 /** enum PakScreen (libpak/include/runtime.h) */
 export const PakScreen = {
     NONE: 0,

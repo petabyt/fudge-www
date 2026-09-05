@@ -14,6 +14,8 @@ export interface SavedDevice {
     manifestId: string;
     targetIndex: number;
     setupOption?: string;
+    /** PakTransport used by the first connection that created this record. */
+    transport: number;
     ts: number;
 }
 
@@ -90,7 +92,8 @@ export class SavedDeviceStore {
         manifestId: string,
         name: string,
         deviceId: string,
-        targetIndex = 0
+        targetIndex: number,
+        transport: number
     ): void {
         this.upsert(manifestId, {
             uniqueId: crypto.randomUUID(),
@@ -99,6 +102,7 @@ export class SavedDeviceStore {
             deviceId,
             manifestId,
             targetIndex,
+            transport,
         });
     }
 

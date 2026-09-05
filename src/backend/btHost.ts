@@ -20,6 +20,7 @@ import {
     type PakBluetoothFilter,
 } from "./manifest.js";
 import type { AdvDump } from "./advdump.js";
+import { isLinuxPlatform } from "./platform.js";
 
 /** Info the wizard needs after a radio grant: the device id, its display
  * name (for the BlueZ dump command), and how much advertisement data the
@@ -181,7 +182,12 @@ export class BtHost {
     async grantBle(
         filters: PakBluetoothFilter[],
         usedGattServiceUuids: string[] = [],
-        opts: { acceptAllDevices?: boolean } = {}
+        opts: {
+            acceptAllDevices?: boolean;
+            /** Fired as soon as the picker resolves, before advertisement
+             * capture (which can take seconds). */
+            onPicked?: (name: string) => void;
+        } = {}
     ): Promise<BtGrant> {
         const api = btApi();
         if (!api) throw new Error("Web Bluetooth unavailable in this browser");
@@ -197,6 +203,7 @@ export class BtHost {
         if (mfrCids.length) request.optionalManufacturerData = mfrCids;
         console.info("pak requestDevice:", request);
         const device = await api.requestDevice(request);
+        opts.onPicked?.(device.name || "");
         let entry = [...this.gatt.values()].find((g) => g.device.id === device.id);
         if (!entry) {
             entry = {
@@ -212,7 +219,7 @@ export class BtHost {
             this.gatt.set(entry.deviceId, entry);
             device.addEventListener("gattserverdisconnected", () => {
                 if (this.verbose) {
-                    console.info(`pak bt ⇠ gattserverdisconnected ${entry!.deviceId}`);
+                    console.info(`pak bt <- gattserverdisconnected ${entry!.deviceId}`);
                 }
                 this.invalidateGatt(entry!);
                 this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: entry!.deviceId });
@@ -242,6 +249,9 @@ export class BtHost {
         device: BtDevice,
         entry: GattEntry
     ): Promise<void> {
+        // BlueZ never delivers advertisementreceived (the API resolves and
+        // sits silent on Linux) — skip the dead 8 s wait entirely there.
+        if (isLinuxPlatform()) return;
         if (!device.watchAdvertisements) {
             console.warn("pak btHost: watchAdvertisements unavailable");
             return;
@@ -316,7 +326,7 @@ export class BtHost {
             this.gatt.set(deviceId, entry);
             device.addEventListener("gattserverdisconnected", () => {
                 if (this.verbose) {
-                    console.info(`pak bt ⇠ gattserverdisconnected ${entry!.deviceId}`);
+                    console.info(`pak bt <- gattserverdisconnected ${entry!.deviceId}`);
                 }
                 this.invalidateGatt(entry!);
                 this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: entry!.deviceId });
@@ -332,7 +342,10 @@ export class BtHost {
     }
 
     /** User-gesture driven grant of a classic RFCOMM/SPP device via Web Serial. */
-    async grantClassic(serviceClassIds: string[]): Promise<BtGrant> {
+    async grantClassic(
+        serviceClassIds: string[],
+        opts: { onPicked?: (name: string) => void } = {}
+    ): Promise<BtGrant> {
         const api = serialApi();
         if (!api) throw new Error("Web Serial unavailable in this browser");
         const ids = serviceClassIds.map(normUuid);
@@ -344,6 +357,7 @@ export class BtHost {
                   }
                 : {}
         );
+        opts.onPicked?.("");
         const existing = [...this.serial.values()].find((s) => s.port === port);
         if (existing) {
             return { deviceId: existing.deviceId, name: "", advCount: 0, mfrCount: 0 };
@@ -463,20 +477,20 @@ export class BtHost {
         // device.update fires every tick - too noisy to trace.
         const trace = this.verbose && req.op !== "device.update";
         if (trace) {
-            console.info(`pak bt ⇢ ${req.op}`, summarizeArgs(req.args));
+            console.info(`pak bt -> ${req.op}`, summarizeArgs(req.args));
         }
         try {
             const r = await this.handleOp(req.op, req.args ?? {});
             if (trace) {
                 console.info(
-                    `pak bt ⇠ ${req.op} rc=${r.rc}${r.data ? ` len=${r.data.length}` : ""}`
+                    `pak bt <- ${req.op} rc=${r.rc}${r.data ? ` len=${r.data.length}` : ""}`
                 );
             }
             return r;
         } catch (e: any) {
             const msg = String(e?.message ?? e);
             if (this.verbose) {
-                console.info(`pak bt ⇠ ${req.op} threw: ${msg}`);
+                console.info(`pak bt <- ${req.op} threw: ${msg}`);
             }
             if (/cancel|dismiss|choose/i.test(msg)) return { rc: PAK_ERR.CANCELLED };
             console.warn("pak btHost:", req.op, msg);
@@ -533,7 +547,7 @@ export class BtHost {
                 const services = await this.servicesOf(g);
                 if (this.verbose) {
                     console.info(
-                        `pak bt ⇠ device.connect ${reconnected ? "reconnected" : "reused"} services=${services.length}`
+                        `pak bt <- device.connect ${reconnected ? "reconnected" : "reused"} services=${services.length}`
                     );
                 }
                 this.postEvent({ evType: BT_EVENT.SERVICES_DISCOVERED, deviceId: g.deviceId });
@@ -557,7 +571,7 @@ export class BtHost {
                 if (!item) return { rc: 0 };
                 if (this.verbose) {
                     console.info(
-                        `pak bt ⇠ service.get index=${a.index} uuid=${item.uuid} ${item.svc ? "real" : "synthetic"}`
+                        `pak bt <- service.get index=${a.index} uuid=${item.uuid} ${item.svc ? "real" : "synthetic"}`
                     );
                 }
                 return {
@@ -615,7 +629,7 @@ export class BtHost {
                         )
                         .join(" ");
                     console.info(
-                        `pak bt ⇠ characteristic.get index=${a.index} chars=${chrs.length}` +
+                        `pak bt <- characteristic.get index=${a.index} chars=${chrs.length}` +
                             (chrs.length ? ` ${dump}` : ` reason=${reason}`)
                     );
                 }
@@ -862,7 +876,7 @@ export class BtHost {
         if (!s.open) return;
         s.open = false;
         if (this.verbose) {
-            console.info(`pak bt ⇠ serial disconnected ${s.deviceId}`);
+            console.info(`pak bt <- serial disconnected ${s.deviceId}`);
         }
         this.postEvent({ evType: BT_EVENT.DISCONNECTED, deviceId: s.deviceId });
     }

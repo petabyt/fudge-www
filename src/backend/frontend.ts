@@ -9,6 +9,7 @@ import { BtHost, type BtGrant } from "./btHost.js";
 import { parseBluezDump } from "./advdump.js";
 import {
     radioForFilter,
+    filterServiceUuids,
     normUuid,
     type PakBluetoothFilter,
 } from "./manifest.js";
@@ -90,10 +91,15 @@ export class Frontend {
     async connectBluetooth(
         filters: PakBluetoothFilter[],
         usedGattServiceUuids: string[] = [],
-        opts: { acceptAllDevices?: boolean } = {}
+        opts: {
+            acceptAllDevices?: boolean;
+            /** Fired as soon as the browser picker resolves, before any
+             * advertisement capture. */
+            onPicked?: (name: string) => void;
+        } = {}
     ): Promise<BtGrant> {
         if (!this.host) throw new Error("bridge unavailable (no cross-origin isolation)");
-        const uuids = filters.flatMap((f) => f.serviceUuids ?? []).map(normUuid);
+        const uuids = filterServiceUuids(filters).map(normUuid);
         const hasBle = !!(navigator as any).bluetooth;
         const hasSerial = !!(navigator as any).serial;
         const radio = radioForFilter({
@@ -102,7 +108,8 @@ export class Frontend {
             hasBle,
             hasSerial,
         });
-        if (radio === "classic") return await this.host.grantClassic([...new Set(uuids)]);
+        if (radio === "classic")
+            return await this.host.grantClassic([...new Set(uuids)], opts);
         if (radio === "ble")
             return await this.host.grantBle(filters, usedGattServiceUuids, opts);
         throw new Error("neither Web Bluetooth nor Web Serial is available");

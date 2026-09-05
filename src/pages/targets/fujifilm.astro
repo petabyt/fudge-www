@@ -12,27 +12,62 @@ const models = target.products ?? [];
 const faq = [
   {
     q: "Is this an official Fujifilm app?",
-    a: "No. Fudge and libfuji is an independent open-source effort NOT affiliated with Fujifilm in any way.",
+    a: "No. This is an independent open-source effort and is not endorsed by or affiliated with Fujfilm.",
   },
   {
     q: "What wireless features are supported?",
     a: "Fujifilm cameras support multiple wireless connectivity methods. Modern cameras connect primarly through Bluetooth. The pairing menu can be accessed by holding the BACK/DISP button down."
   }
 ];
+
+const ogImage = "/images/pixel9-xt30.jpg";
 ---
 
 <Base
-  title="Fudge: An alternative to Fujifilm's Xapp and Camera Remote."
+  title="Fudge: An alternative to Fujifilm Xapp"
   description="Fudge connects to your Fujifilm camera and can download photos wirelessly."
+  keywords={[
+    "fujifilm",
+    "xapp alternative",
+    "camera remote",
+    "wireless photo download",
+    "fujifilm x series",
+    "gfx",
+    "bluetooth shutter",
+    "tethering",
+    "open source",
+  ]}
+  ogImage={ogImage}
+  ogImageWidth={1852}
+  ogImageHeight={1333}
+  ldJson={{
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "Fudge for Fujifilm",
+    description:
+      "Fudge connects to your Fujifilm camera and can download photos wirelessly.",
+    url: "https://fudge.fm/targets/fujifilm/",
+    applicationCategory: "UtilitiesApplication",
+    operatingSystem: "Android, Web Browser",
+    author: {
+      "@type": "Person",
+      name: "Daniel Cook",
+      url: "https://danielc.dev/",
+    },
+    featureList: [
+      "Wireless photo download for Fujifilm X-series and GFX",
+      "Remote shutter release over Bluetooth",
+      "Intervalometer",
+    ],
+    screenshot: "https://fudge.fm/images/pixel9-xt30.jpg",
+  }}
 >
   <article class="target-page">
-    <h1>Fudge: An alternative to Fujifilm's official camera apps</h1>
+    <h1>Fudge: An alternative to Fujifilm Xapp</h1>
     <p class="tagline">Wireless tethering and remote control for Fujifilm cameras</p>
 
     <p>
-      Fudge connects to your Fujifilm X-series or GFX camera over WiFi and
-      Bluetooth - no Fujifilm XApp, no account, no cloud. Browse, download and
-      control straight from your device.
+      Fudge connects to your Fujifilm X-series or GFX camera over Bluetooth or WiFi. Browse photos, download straight to your device.
     </p>
 
     <div class="shots">
@@ -59,10 +94,14 @@ const faq = [
     <h2>Frequently asked questions</h2>
     <FaqList items={faq} />
 
+    <h2>Alternatives</h2>
+    <p><a href="https://github.com/gkoh/furble">furble</a> is a notable alternative if you're looking for something different.</p>
+    <img src="/images/furble.jpg" width="50%">
+
     <p class="attribution">
-      based on {manifest.name}
-      {manifest.author && <> created by {manifest.author}</>}
-      {manifest.website && (<> (<a href={manifest.website}>source code</a>)</>)}
+      based on <a href="https://github.com/petabyt/libfuji">libfuji</a> created by Daniel Cook and <a href="https://github.com/gkoh/furble">furble</a> created by gkoh
     </p>
+
+    <p class="attribution">Fujfiilm is a trademark of FUJIFILM Corporation and is not affiliated with this in any way.</p>
   </article>
 </Base>

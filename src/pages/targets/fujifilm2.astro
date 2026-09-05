@@ -1,0 +1,153 @@
+---
+import Base from "../../layouts/Base.astro";
+import { manifests } from "../../manifests";
+import FaqList from "../../components/FaqList.astro";
+import ModelList from "../../components/ModelList.astro";
+import TargetActions from "../../components/TargetActions.astro";
+
+import iconCamera from "@material-symbols/svg-400/sharp/photo_camera.svg?raw";
+import iconNoAccounts from "@material-symbols/svg-400/sharp/no_accounts.svg?raw";
+import iconTimer from "@material-symbols/svg-400/sharp/timer.svg?raw";
+
+const manifest = manifests.find((m) => m.id === "libfuji")!;
+const target = (manifest.targets ?? []).find((t) => t.company === "Fujifilm")!;
+const models = target.products ?? [];
+
+const faq = [
+  {
+    q: "Is this an official Fujifilm app?",
+    a: "No. This is an independent open-source effort and is not endorsed by or affiliated with Fujfilm.",
+  },
+  {
+    q: "What wireless features are supported?",
+    a: "Fujifilm cameras support multiple wireless connectivity methods. Modern cameras connect primarly through Bluetooth. The pairing menu can be accessed by holding the BACK/DISP button down.",
+  }
+];
+
+const ogImage = "/images/pixel9-xt30.jpg";
+---
+
+<Base
+  title="Fudge: An alternative to Fujifilm Xapp"
+  description="Fudge connects to your Fujifilm camera and can download photos wirelessly."
+  keywords={[
+    "fujifilm",
+    "xapp alternative",
+    "camera remote",
+    "wireless photo download",
+    "fujifilm x series",
+    "gfx",
+    "bluetooth shutter",
+    "tethering",
+    "open source",
+  ]}
+  ogImage={ogImage}
+  ogImageWidth={1852}
+  ogImageHeight={1333}
+  ldJson={{
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "Fudge for Fujifilm",
+    description:
+      "Fudge connects to your Fujifilm camera and can download photos wirelessly.",
+    url: "https://fudge.fm/targets/fujifilm/",
+    applicationCategory: "UtilitiesApplication",
+    operatingSystem: "Android, Web Browser",
+    author: {
+      "@type": "Person",
+      name: "Daniel Cook",
+      url: "https://danielc.dev/",
+    },
+    featureList: [
+      "Wireless photo download for Fujifilm X-series and GFX",
+      "Remote shutter release over Bluetooth",
+      "Intervalometer",
+    ],
+    screenshot: "https://fudge.fm/images/pixel9-xt30.jpg",
+  }}
+>
+  <section class="target-hero" style="--bg-image: url('/images/pixel9-xt30.jpg')">
+    <h1>Fudge: An alternative to Fujifilm Xapp</h1>
+    <p class="tagline">Wireless tethering and remote control for Fujifilm cameras</p>
+    <p>Fudge connects to your Fujifilm X-series or GFX camera over Bluetooth or WiFi. Browse photos, download straight to your device.</p>
+    <TargetActions moduleId={manifest.id} />
+  </section>
+
+  <section class="feature">
+    <div class="cards">
+      <aside>
+        <div class="card-head">
+          <span class="card-icon" set:html={iconCamera} />
+          <h3>Your camera outlived its app</h3>
+        </div>
+        <p>Every Fujifilm camera with WiFi or Bluetooth is supported, going as far back as 2012.</p>
+      </aside>
+
+      <aside>
+        <div class="card-head">
+          <span class="card-icon" set:html={iconNoAccounts} />
+          <h3>No accounts, no check-ins</h3>
+        </div>
+        <p>Photos go straight from your camera to your device. Location permissions are <i>not</i> required.</p>
+      </aside>
+
+      <aside>
+        <div class="card-head">
+          <span class="card-icon" set:html={iconTimer} />
+          <h3>Built for tethered shooting</h3>
+        </div>
+        <p>Remote shutter release, a built-in intervalometer, and battery/firmware status at a glance — handy on a tripod, even better at 0.5&times; speed.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div class="wrap">
+      <div class="shots">
+        <img src="/images/Screenshot_20260430-204144.png">
+        <img src="/images/5.png">
+      </div>
+      <div>
+        <h2>Browse and download photos wirelessly</h2>
+        <p>See everything on your camera's card, tap to view, save what you want straight to your device.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature flip rule-bottom">
+    <div class="wrap">
+      <div class="shots">
+        <img src="/images/pixel9-xt30.jpg">
+      </div>
+      <div>
+        <h2>A Handy Intervalometer</h2>
+        <p>Fire the shutter from your phone.</p>
+      </div>
+    </div>
+  </section>
+
+  <article class="target-page">
+<!--    {models.length > 0 && (
+      <>
+        <h2>Supported Fujifilm models</h2>
+        <ModelList models={models} />
+      </>
+    )}
+-->
+
+    <h2>Frequently asked questions</h2>
+    <FaqList items={faq} />
+
+    <h2>Alternatives</h2>
+    <p><a href="https://github.com/gkoh/furble">furble</a> is a notable alternative if you're looking for something different.</p>
+    <div class="shots">
+      <img src="/images/furble.jpg" style="max-width: 16rem">
+    </div>
+
+    <p class="attribution">
+      Based on <a href="https://github.com/petabyt/libfuji">libfuji</a> created by Daniel Cook and <a href="https://github.com/gkoh/furble">furble</a> created by gkoh
+    </p>
+
+    <p class="attribution">Fujfiilm is a trademark of FUJIFILM Corporation and is not affiliated with this in any way.</p>
+  </article>
+</Base>

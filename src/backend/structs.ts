@@ -234,16 +234,17 @@ export class PakFileMetadata {
     }
 }
 
-import { WidgetType } from "./libpak.js";
+import { WidgetGroup, WidgetType } from "./libpak.js";
 
-export { WidgetType };
+export { WidgetGroup, WidgetType };
 
 /** Plain-object shape emitted by decodeWidget() — the module widget format
  * the UI consumes (also shipped in worker "widget" event payloads). */
 export interface DecodedWidget {
     name: string;
     title: string;
-    group: string | null;
+    group: WidgetGroup;
+    disabled: boolean;
     type: WidgetType;
     value?: number | string;
     slider?: { v: number; min: number; max: number };
@@ -251,19 +252,26 @@ export interface DecodedWidget {
     graph?: { x_axis_name: string; y_axis_name: string; values: number[] };
 }
 
-/** struct PakWidget { const char *name; const char *title; const char *group;
- *  enum WidgetType type; union SettingUnion u; } — size 32, union base @16.
- *  Decoded straight into a plain object for the UI. */
-export function decodeWidget(mem: MemIO, wPtr: number): DecodedWidget {
+/** struct PakWidget { const char *title; enum WidgetGroup group;
+ *  int disabled; enum WidgetType type; union SettingUnion u; } — size 32,
+ *  union base @16. The widget's name lives outside the struct since the
+ *  libpak API change (pak_rt_set_widget / on_setting_changed take it as a
+ *  separate argument). Decoded straight into a plain object for the UI. */
+export function decodeWidget(
+    mem: MemIO,
+    wPtr: number,
+    name: string
+): DecodedWidget {
     const r = new Reader(mem, wPtr);
-    const name = r.u32();
     const title = r.u32();
-    const group = r.u32();
+    const group = r.i32() as WidgetGroup;
+    const disabled = r.i32();
     const type = r.i32() as WidgetType;
     const out: DecodedWidget = {
-        name: mem.cstring(name),
-        title: mem.cstring(title),
-        group: group ? mem.cstring(group) : null,
+        name,
+        title: title ? mem.cstring(title) : "",
+        group,
+        disabled: !!disabled,
         type,
     };
     // union SettingUnion sits right after `type`
@@ -317,19 +325,23 @@ export function decodeWidget(mem: MemIO, wPtr: number): DecodedWidget {
 }
 
 /** Fill a 32-byte PakWidget describing a user setting change so the module's
- * on_setting_changed sees the same struct shape it registered with.
- * `allocStr` must allocate a NUL-terminated string in linear memory and
- * return its pointer (freed by the caller after the callback returns). */
+ * on_setting_changed sees the same struct shape it registered with. The
+ * widget's name rides as a separate callback argument (see
+ * Module.setWidgetValue). `allocStr` must allocate a NUL-terminated string
+ * in linear memory and return its pointer (freed by the caller after the
+ * callback returns). */
 export function writeSettingWidget(
     mem: MemIO,
     ptr: number,
-    v: { name: string; type: number; value: number | string },
+    v: { type: number; value: number | string },
     allocStr: (s: string) => number
 ): void {
+    // zero first: the free-list hands back dirty scratch
+    mem.setBytes(ptr, new Uint8Array(32));
     const w = new Writer(mem, ptr);
-    w.setU32(allocStr(v.name));
     w.setU32(0); // title
-    w.setU32(0); // group: dashboard
+    w.setI32(WidgetGroup.Default);
+    w.setI32(0); // disabled
     w.setI32(v.type);
     switch (v.type as WidgetType) {
         case WidgetType.Boolean:

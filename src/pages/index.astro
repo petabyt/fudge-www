@@ -7,10 +7,73 @@ const faq = [
   {q: "iOS support?", a: "sorry lol, go vibecode an ios port or something"},
   {q: "What is Fudge?", a: "5 letters that sound good together"},
 ];
+
+const COMING_SOON = true;
 ---
 
-<Base title="Fudge">
-  <section class="hero">
+<Base
+  title={COMING_SOON ? "Fudge - Coming soon" : "Fudge"}
+  description={
+    COMING_SOON
+      ? "Fudge is an open-source gadget-control app, coming soon for Android."
+      : "Fudge is an open-source app that connects to and controls cameras, earbuds, dashcams and more over Bluetooth and WiFi - no vendor apps, no accounts, no cloud. Wireless photo download and remote shutter for Fujifilm cameras."
+  }
+  keywords={
+    COMING_SOON
+      ? undefined
+      : [
+    "fujifilm",
+    "camera remote",
+    "wireless tethering",
+    "photo download",
+    "dashcam",
+    "earbuds",
+    "bluetooth",
+    "wifi",
+    "open source",
+    "gadget control",
+    "android app",
+    "webassembly",
+  ]}
+  ogImage={COMING_SOON ? undefined : "/images/pixel9-xt30.jpg"}
+  ogImageWidth={COMING_SOON ? undefined : 1852}
+  ogImageHeight={COMING_SOON ? undefined : 1333}
+  ldJson={
+    COMING_SOON
+      ? undefined
+      : {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "Fudge",
+    description:
+      "Fudge is an open-source app that connects to and controls cameras, earbuds, dashcams and more over Bluetooth and WiFi - no vendor apps, no accounts, no cloud.",
+    url: "https://fudge.fm/",
+    applicationCategory: "UtilitiesApplication",
+    operatingSystem: "Android, Web Browser",
+    author: {
+      "@type": "Person",
+      name: "Daniel Cook",
+      url: "https://danielc.dev/",
+    },
+    featureList: [
+      "Fujifilm remote shutter and wireless photo download",
+      "Dashcam and earbuds control",
+      "No vendor apps, no accounts, no cloud",
+      "Open source",
+    ],
+    screenshot: "https://fudge.fm/images/pixel9-xt30.jpg",
+  }}
+>
+  {COMING_SOON ? (
+    <section class="hero">
+      <h1>Coming soon</h1>
+      <div class="actions">
+        <a class="btn accent-gold" href="/app/">Browser Demo</a>
+      </div>
+    </section>
+  ) : (
+    <>
+      <section class="hero">
     <h1>Ditch Big Tech's Dirty Gadget Ecosystem</h1>
     <p>Connect to and control Cameras, earbuds, headphones, dashcams, and more</p>
     <div class="actions">
@@ -105,4 +168,6 @@ const faq = [
       </div>
     </div>
   </section>
+    </>
+  )}
 </Base>

@@ -175,8 +175,8 @@ export class Module {
         };
         e.pak_rt_set_session_property = (mod: number, key: number, val: number) => {
             const k = this.mem.cstring(key);
-            const v = this.mem.cstring(val);
-            this.emit("property", { key: k, value: v });
+            // NULL value unsets the property
+            this.emit("property", { key: k, value: val ? this.mem.cstring(val) : null });
             return 0;
         };
         e.pak_rt_set_session_property_int = (mod: number, key: number, val: number) => {
@@ -214,8 +214,14 @@ export class Module {
             this.emit("screen", { screen, supported: !!v });
             return 0;
         };
-        e.pak_rt_set_widget = (mod: number, widget: number) => {
-            this.emit("widget", decodeWidget(this.mem, widget));
+        e.pak_rt_set_widget = (mod: number, name: number, widget: number) => {
+            const n = this.mem.cstring(name);
+            if (!widget) {
+                // NULL widget deletes the registered widget
+                this.emit("widget", { name: n, deleted: true });
+                return 0;
+            }
+            this.emit("widget", decodeWidget(this.mem, widget, n));
             return 0;
         };
         e.pak_rt_set_storage_info = (mod: number, name: number, info: number) => {
@@ -243,17 +249,18 @@ export class Module {
         e.exif_start_raw = () => -1; // stub: thumbnails disabled for now
         e.pak_rt_add_file_metadata = (mod: number, file: number, meta: number) => {
             const h = PakFileHandle.read(this.mem, file);
-            const md = PakFileMetadata.read(this.mem, meta);
+            // NULL metadata reports the file as invalid/unknown
+            const md = meta ? PakFileMetadata.read(this.mem, meta) : null;
             this.emit("fileMetadata", {
                 index: h.index_in_view,
                 storage: h.storage_name ? this.mem.cstring(h.storage_name) : "",
                 path: h.path ? this.mem.cstring(h.path) : "",
-                filename: md.filename ? this.mem.cstring(md.filename) : "",
-                mime_type: md.mime_type ? this.mem.cstring(md.mime_type) : "",
-                file_size: Number(md.file_size),
-                image_width: md.image_width,
-                image_height: md.image_height,
-                orientation: md.orientation,
+                filename: md?.filename ? this.mem.cstring(md.filename) : "",
+                mime_type: md?.mime_type ? this.mem.cstring(md.mime_type) : "",
+                file_size: md ? Number(md.file_size) : 0,
+                image_width: md?.image_width ?? 0,
+                image_height: md?.image_height ?? 0,
+                orientation: md?.orientation ?? 0,
             });
             return 0;
         };
@@ -280,7 +287,11 @@ export class Module {
         };
         e.pak_rt_add_file_thumbnail = (mod: number, file: number, data: number, len: number) => {
             const h = PakFileHandle.read(this.mem, file);
-            this.emit("fileThumbnail", { index: h.index_in_view, bytes: new Uint8Array(this.mem.bytes(data, len)) });
+            // NULL data reports the thumbnail as invalid/unknown
+            this.emit("fileThumbnail", {
+                index: h.index_in_view,
+                bytes: data ? new Uint8Array(this.mem.bytes(data, len)) : null,
+            });
             return 0;
         };
         e.pak_rt_fatal_error = (mod: number, fmt: number, argsPtr: number) => {
@@ -534,6 +545,13 @@ export class Module {
     ): number {
         const bt = this.btEnv;
         if (!bt) return PAK_ERR.UNSUPPORTED;
+        // A module without on_try_connect_bluetooth cannot handle any
+        // connection attempt: return NO_CONNECTION so the host falls back to
+        // on_find_connection (callFn maps NULL handlers to 0, which would
+        // otherwise fake a successful connect).
+        if (!this.hasCallback("on_try_connect_bluetooth")) {
+            return PAK_ERR.NO_CONNECTION;
+        }
         const ctx = bt.pak_bt_get_context() as number;
         if (!ctx) return PAK_ERR.UNDEFINED;
         try {
@@ -571,12 +589,14 @@ export class Module {
         devPtr: number,
         saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null }
     ): number {
+        // No saved record = fresh connection: the module must see a NULL
+        // `saved` pointer (a non-NULL struct would claim the device has a
+        // stored record; aux_data alone distinguishes keyless saves).
+        if (!saved) return 0;
         const dev = PakBtDevice.read(this.mem, devPtr);
-        const uniqueId = this.allocString(
-            saved?.uniqueId || dev.mac_address || dev.name || "unknown"
-        );
-        const name = this.allocString(saved?.name || dev.name || "device");
-        const aux = saved?.aux;
+        const uniqueId = this.allocString(saved.uniqueId || dev.mac_address || "unknown");
+        const name = this.allocString(saved.name || dev.name || "device");
+        const aux = saved.aux;
         const auxPtr = aux?.length ? this.alloc(aux.length, 1) : 0;
         if (aux?.length) this.mem.setBytes(auxPtr, aux);
         const p = this.alloc(PakSavedConnection.size, PakSavedConnection.align);
@@ -666,8 +686,10 @@ export class Module {
         };
         const p = this.alloc(32, 4); // sizeof(PakWidget)
         writeSettingWidget(this.mem, p, v, allocStr);
+        const namePtr = allocStr(v.name);
         try {
-            return this.callFn("on_setting_changed", this.modPtr, job, p);
+            // on_setting_changed(mod, job, name, setting)
+            return this.callFn("on_setting_changed", this.modPtr, job, namePtr, p);
         } finally {
             this.free(p);
             for (const s of strs) this.free(s);
@@ -697,17 +719,18 @@ export { PakScreen } from "./libpak.js";
 export interface ModuleEvents {
     /** pak_debug_log / pak_global_log output */
     log: { source: "debug" | "global"; text: string };
-    /** pak_rt_set_session_property / _int */
-    property: { key: string; value: string };
+    /** pak_rt_set_session_property / _int; value null = property unset */
+    property: { key: string; value: string | null };
     /** pak_rt_set_screen_supported */
     screen: { screen: number; supported: boolean };
-    widget: ReturnType<typeof decodeWidget>;
+    /** pak_rt_set_widget; deleted=true means the widget was removed */
+    widget: ReturnType<typeof decodeWidget> | { name: string; deleted: true };
     storage: { name: string } & Record<string, unknown>;
     tickInterval: { us: number };
     progress: { job: number; percent: number };
     fileMetadata: { index: number; storage: string; path: string } & Record<string, unknown>;
     fileChunk: { index: number; offset: number; total: number; bytes: Uint8Array; done: boolean };
-    fileThumbnail: { index: number; bytes: Uint8Array };
+    fileThumbnail: { index: number; bytes: Uint8Array | null };
     /** pak_rt_save_session_signature: persist this device for quick reconnect. */
     saveDevice: { uniqueId: string; name: string; aux: Uint8Array | null };
     stdout: { fd: number; text: string };

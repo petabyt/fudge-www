@@ -4,7 +4,7 @@ import terminalIcon from "@material-symbols/svg-400/sharp/terminal.svg?raw";
 import { DeviceIcon } from "../components/deviceIcons";
 import { batteryAndroidIcon } from "../components/batteryIcons";
 import { DebugTerminal } from "./DebugTerminal";
-import { WidgetType } from "../backend/libpak.js";
+import { WidgetGroup, WidgetType } from "../backend/libpak.js";
 import { deviceNoun, type DecodedWidget } from "../components/types";
 
 interface Props {
@@ -40,10 +40,12 @@ function Battery({ label, pct }: { label: string; pct: number }) {
 function EditableField({
     value,
     type,
+    disabled,
     onCommit,
 }: {
     value: number | string;
     type: "text" | "number";
+    disabled?: boolean;
     onCommit: (v: string) => void;
 }) {
     const ref = useRef<HTMLInputElement>(null);
@@ -56,6 +58,7 @@ function EditableField({
             ref={ref}
             type={type}
             value={txt}
+            disabled={disabled}
             onInput={(e) => setTxt(e.currentTarget.value)}
             onChange={() => onCommit(txt)}
             onBlur={() => onCommit(txt)}
@@ -70,11 +73,13 @@ function SliderField({
     v,
     min,
     max,
+    disabled,
     onCommit,
 }: {
     v: number;
     min: number;
     max: number;
+    disabled?: boolean;
     onCommit: (v: number) => void;
 }) {
     const ref = useRef<HTMLInputElement>(null);
@@ -90,6 +95,7 @@ function SliderField({
                 min={min}
                 max={max}
                 value={val}
+                disabled={disabled}
                 onInput={(e) => setVal(Number(e.currentTarget.value))}
                 onChange={() => onCommit(val)}
             />
@@ -157,7 +163,10 @@ export function WidgetView({
             return (
                 <div
                     class="app-widget-btn"
-                    onClick={() => onSetting(w, 1)}
+                    aria-disabled={w.disabled ? "true" : undefined}
+                    onClick={() => {
+                        if (!w.disabled) onSetting(w, 1);
+                    }}
                 >
                     {w.title}
                 </div>
@@ -168,6 +177,7 @@ export function WidgetView({
                     <input
                         type="checkbox"
                         checked={!!Number(w.value)}
+                        disabled={w.disabled}
                         onChange={(e) =>
                             onSetting(w, e.currentTarget.checked ? 1 : 0)
                         }
@@ -180,6 +190,7 @@ export function WidgetView({
                 <EditableField
                     type="number"
                     value={Number(w.value ?? 0)}
+                    disabled={w.disabled}
                     onCommit={(t) => onSetting(w, Number(t))}
                 />
             );
@@ -190,6 +201,7 @@ export function WidgetView({
                     v={s.v}
                     min={s.min}
                     max={s.max}
+                    disabled={w.disabled}
                     onCommit={(v) => onSetting(w, v)}
                 />
             );
@@ -199,6 +211,7 @@ export function WidgetView({
                 <EditableField
                     type="text"
                     value={String(w.value ?? "")}
+                    disabled={w.disabled}
                     onCommit={(t) => onSetting(w, t)}
                 />
             );
@@ -206,6 +219,7 @@ export function WidgetView({
             return (
                 <select
                     value={Number(w.value ?? 0)}
+                    disabled={w.disabled}
                     onChange={(e) => onSetting(w, Number(e.currentTarget.value))}
                 >
                     {(w.options ?? []).map((opt, i) => (
@@ -240,7 +254,7 @@ export function Dashboard({
     const batteries = ["battery-main", "battery-left", "battery-right"]
         .map((k) => ({ k, v: Number(props.get(k)) }))
         .filter((b) => !Number.isNaN(b.v));
-    const dash = widgets.filter((w) => w.group === null);
+    const dash = widgets.filter((w) => w.group === WidgetGroup.Default);
 
     return (
         <>

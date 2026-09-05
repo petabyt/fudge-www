@@ -27,11 +27,6 @@
   color: var(--red);
 }
 
-.app-footnote {
-  font-size: 0.85rem;
-  margin-top: 2rem;
-}
-
 /* target / option cards */
 .app-cards {
   display: grid;
@@ -166,7 +161,6 @@
 .app-card,
 .app-widget-btn,
 .app-icon-btn {
-  display: inline-block;
   border: 4px solid var(--border);
   background: var(--surface);
   color: inherit;
@@ -204,20 +198,19 @@
   background: var(--surface-active);
 }
 
-.app-btn.accent-blue:hover,
-.app-btn.accent-gold:hover,
-.app-btn.accent-red:hover {
+.app-btn:is(.accent-blue, .accent-gold, .accent-red):hover {
+  /* compound rule must beat the plain .app-btn:hover tie above, since
+     site.css's .accent-*:hover rules lose it on load order */
   background: var(--btn-bg-hover);
   color: var(--btn-fg-hover);
 }
 
-.app-btn.accent-blue:active,
-.app-btn.accent-gold:active,
-.app-btn.accent-red:active {
+.app-btn:is(.accent-blue, .accent-gold, .accent-red):active {
   background: var(--btn-bg-active);
 }
 
-.app-btn[aria-disabled="true"] {
+.app-btn[aria-disabled="true"],
+.app-widget-btn[aria-disabled="true"] {
   opacity: 0.55;
   pointer-events: none;
 }
@@ -234,8 +227,7 @@
 }
 
 .app-card:hover {
-  background: var(--surface-hover);
-  color: #fff;
+  color: var(--text);
 }
 
 .app-card small {
@@ -248,12 +240,24 @@
   font-size: 0.75rem;
 }
 
-.app-card-icon svg,
-.app-dash-icon svg {
+.app-card-icon svg {
   width: 40px;
   height: 40px;
   fill: currentColor;
   margin-bottom: 0.4rem;
+}
+
+/* dashboard header icon: centered against the title column (no card margin) */
+.app-dash-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.app-dash-icon svg {
+  display: block;
+  width: 40px;
+  height: 40px;
+  fill: currentColor;
 }
 
 .app-badge {
@@ -271,10 +275,6 @@
   color: #e0b45f;
 }
 
-.app-badge.android {
-  color: var(--accent);
-}
-
 /* button rows (Back / Cancel / etc.) — restore the spacing the former
    <p> wrappers provided; flex gap replaces the {" "} spacers */
 .app-actions {
@@ -282,6 +282,11 @@
   align-items: center;
   gap: 0.5rem;
   margin: 1rem 0 0;
+}
+
+/* picker prompt row on the connecting screen */
+.app-picker-note {
+  margin: 0.5rem 0 0.75rem;
 }
 
 /* connection transports shown on target cards */
@@ -404,12 +409,12 @@
 
 .app-screen-nav-item:hover {
   background: var(--surface-hover);
-  color: #fff;
+  color: var(--text);
 }
 
 .app-screen-nav-item.active {
   background: var(--surface-active);
-  color: #fff;
+  color: var(--text);
 }
 
 .app-screen {
@@ -575,6 +580,7 @@
 }
 
 .app-widget-btn {
+  display: inline-block;
   width: 100%;
 }
 
