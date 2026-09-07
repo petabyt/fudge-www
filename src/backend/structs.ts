@@ -149,11 +149,12 @@ export class PakModule {
     on_request_file_thumbnail!: number;
     on_request_file_metadata!: number;
     on_request_liveview_frame!: number;
+    on_get_file_contents!: number;
     on_setting_changed!: number;
     on_run_test!: number;
     on_custom_command!: number;
 
-    static readonly size = 80;
+    static readonly size = 84;
     static readonly align = 4;
     /** Offset of `struct PakBt *bt` — the runtime keeps one context alive
      * there for the session (NimBLE glue null-checks it before pak_bt_*). */
@@ -179,6 +180,7 @@ export class PakModule {
         m.on_request_file_thumbnail = r.u32();
         m.on_request_file_metadata = r.u32();
         m.on_request_liveview_frame = r.u32();
+        m.on_get_file_contents = r.u32();
         m.on_setting_changed = r.u32();
         m.on_run_test = r.u32();
         m.on_custom_command = r.u32();
@@ -250,6 +252,7 @@ export interface DecodedWidget {
     slider?: { v: number; min: number; max: number };
     options?: string[];
     graph?: { x_axis_name: string; y_axis_name: string; values: number[] };
+    equalizer?: { bands: { name: string; value: number; min: number; max: number }[] };
 }
 
 /** struct PakWidget { const char *title; enum WidgetGroup group;
@@ -300,7 +303,7 @@ export function decodeWidget(
                 p += 4;
             }
             out.options = items;
-            out.value = u.i32(); // int index_value
+            out.value = u.i32(); // int index_value (-1 = nothing selected)
             break;
         }
         case WidgetType.Graph: {
@@ -320,6 +323,32 @@ export function decodeWidget(
             };
             break;
         }
+        case WidgetType.Equalizer: {
+            // struct PakEqualizer { struct PakBand { const char *name; int
+            // value; int min; int max; } *bands; } — NULL terminated list.
+            const bandsPtr = u.u32(); // struct PakBand *
+            const bands: NonNullable<
+                DecodedWidget["equalizer"]
+            >["bands"] = [];
+            if (bandsPtr) {
+                const br = new Reader(mem, bandsPtr);
+                for (let i = 0; i < 64; i++) {
+                    const namePtr = br.u32();
+                    if (!namePtr) break;
+                    const value = br.i32();
+                    const min = br.i32();
+                    const max = br.i32();
+                    bands.push({
+                        name: mem.cstring(namePtr),
+                        value,
+                        min,
+                        max,
+                    });
+                }
+            }
+            out.equalizer = { bands };
+            break;
+        }
     }
     return out;
 }
@@ -327,14 +356,20 @@ export function decodeWidget(
 /** Fill a 32-byte PakWidget describing a user setting change so the module's
  * on_setting_changed sees the same struct shape it registered with. The
  * widget's name rides as a separate callback argument (see
- * Module.setWidgetValue). `allocStr` must allocate a NUL-terminated string
- * in linear memory and return its pointer (freed by the caller after the
- * callback returns). */
+ * Module.setWidgetValue); for equalizers the host passes the complete new
+ * band array. `allocStr` must allocate a NUL-terminated string in linear
+ * memory and return its pointer; `alloc` reserves N bytes (both freed by
+ * the caller after the callback returns). */
 export function writeSettingWidget(
     mem: MemIO,
     ptr: number,
-    v: { type: number; value: number | string },
-    allocStr: (s: string) => number
+    v: {
+        type: number;
+        value: number | string;
+        bands?: { name: string; value: number; min: number; max: number }[];
+    },
+    allocStr: (s: string) => number,
+    alloc: (bytes: number) => number
 ): void {
     // zero first: the free-list hands back dirty scratch
     mem.setBytes(ptr, new Uint8Array(32));
@@ -358,8 +393,32 @@ export function writeSettingWidget(
             break;
         case WidgetType.Dropdown:
             w.setU32(0); // list
-            w.setI32(Number(v.value)); // index_value
+            w.setI32(Number(v.value)); // index_value (-1 = nothing selected)
             break;
+        case WidgetType.Equalizer: {
+            // PakBand array: { const char *name; int value; int min; int max; }
+            // NULL terminated — the trailing zeroed entry is explicit because
+            // the free-list hands back dirty scratch.
+            const bands = v.bands ?? [];
+            const stride = 16;
+            const arrPtr = bands.length ? alloc((bands.length + 1) * stride) : 0;
+            bands.forEach((b, i) => {
+                const bw = new Writer(mem, arrPtr + i * stride);
+                bw.setU32(allocStr(b.name));
+                bw.setI32(b.value);
+                bw.setI32(b.min);
+                bw.setI32(b.max);
+            });
+            if (arrPtr) {
+                const tw = new Writer(mem, arrPtr + bands.length * stride);
+                tw.setU32(0);
+                tw.setI32(0);
+                tw.setI32(0);
+                tw.setI32(0);
+            }
+            w.setU32(arrPtr); // bands (NULL terminated)
+            break;
+        }
         default:
             break;
     }

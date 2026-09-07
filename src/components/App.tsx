@@ -1,5 +1,5 @@
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Frontend } from "../backend/frontend";
 import { isLinuxPlatform } from "../backend/platform";
 import { PakScreen, PakTransport, WidgetType } from "../backend/libpak.js";
@@ -141,6 +141,93 @@ function expandSel(sel: Selection): Selection {
     return selFromChoice(sel.company, sel.deviceType, choices[0]);
 }
 
+/** Pin a selection down to one manifest target plus a setup option that the
+ * target actually offers. Resolution order: explicit targetIndex, then a
+ * single-member company/deviceType group, then the target offering
+ * sel.setupOption. The setup option defines the module session (module-side
+ * setup, saved aux), so when the pinned target doesn't offer it, the target
+ * relocates to one that does; when no target does, the option is dropped.
+ * Returns undefined when no target can be pinned at all. */
+function resolveSel(
+    sel: Selection
+): { m: PakModuleManifest; t: PakTarget; index: number; option?: string } | undefined {
+    const group =
+        sel.company && sel.deviceType
+            ? findGroup(manifests, sel.company, sel.deviceType)
+            : undefined;
+    const m = sel.moduleId
+        ? manifests.find((x) => x.id === sel.moduleId)
+        : group && group.members.length === 1
+          ? group.members[0].manifest
+          : undefined;
+    if (!m) return undefined;
+    const targets = manifestTargets(m);
+    const offers = (t: PakTarget, o: string): boolean =>
+        !!t.setupOptions?.some((x) => x.name === o);
+    let index: number | undefined =
+        sel.targetIndex !== undefined && sel.targetIndex < targets.length
+            ? sel.targetIndex
+            : undefined;
+    if (index === undefined && group) {
+        const mem = group.members.filter((x) => x.manifest.id === m.id);
+        // a multi-member group cannot pin one target (transport screen)
+        if (mem.length === 1) index = mem[0].index;
+    }
+    if (sel.setupOption) {
+        const cur = index !== undefined ? targets[index] : undefined;
+        if (!cur || !offers(cur, sel.setupOption)) {
+            const alt = targets.findIndex((t) => offers(t, sel.setupOption!));
+            if (alt >= 0) index = alt;
+        }
+    }
+    if (index === undefined) return undefined;
+    const t = targets[index];
+    return {
+        m,
+        t,
+        index,
+        option:
+            sel.setupOption && offers(t, sel.setupOption)
+                ? sel.setupOption
+                : undefined,
+    };
+}
+
+/** Enforce the session invariant: target and setup option are always known
+ * and consistent before a connecting/dashboard screen. Unresolvable
+ * selections keep their group-level params (the transport screen can still
+ * list choices) and lose screens that require a resolved target; a dropped
+ * (stale) option downgrades connecting/dashboard to the option screen. */
+function normalizeRoute(r: Route): Route {
+    const res = resolveSel(r.sel);
+    if (!res) {
+        return {
+            sel: {
+                company: r.sel.company,
+                deviceType: r.sel.deviceType,
+                transport: r.sel.transport,
+            },
+            screen: undefined,
+        };
+    }
+    const optionKnown =
+        res.option !== undefined || !res.t.setupOptions?.length;
+    return {
+        sel: {
+            ...r.sel,
+            moduleId: res.m.id,
+            targetIndex: res.index,
+            setupOption: res.option,
+        },
+        screen:
+            r.screen === "connecting" || r.screen === "dashboard"
+                ? optionKnown
+                    ? r.screen
+                    : undefined
+                : r.screen,
+    };
+}
+
 /** Screen implied by bare URLs (no explicit screen=). */
 function inferScreen(
     sel: Selection
@@ -188,16 +275,19 @@ function lastConnected(ts: number): string {
     return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
-/** Icon + the transport the saved record was connected through. */
+/** Icon + the transport the saved record was connected through. Resolved
+ * through the target/option invariant so stale targetIndex records show the
+ * right device glyph. */
 function SavedTargetBits({ rec }: { rec: SavedDevice }) {
+    const res = resolveSel({
+        moduleId: rec.manifestId,
+        targetIndex: rec.targetIndex,
+        setupOption: rec.setupOption,
+    });
     return (
         <>
             <DeviceIcon
-                deviceType={
-                    manifests.find((x) => x.id === rec.manifestId)?.targets?.[
-                        rec.targetIndex
-                    ]?.deviceType
-                }
+                deviceType={res?.t.deviceType}
                 class="app-saved-icon"
             />
             <TransportIcon transport={rec.transport} class="app-saved-ticon" />
@@ -206,7 +296,7 @@ function SavedTargetBits({ rec }: { rec: SavedDevice }) {
 }
 
 export default function App() {
-    const initial = parseRoute(window.location.search);
+    const initial = normalizeRoute(parseRoute(window.location.search));
     const [sel, setSel] = useState<Selection>(initial.sel);
     const manifest: PakModuleManifest | undefined = manifests.find(
         (m) => m.id === sel.moduleId
@@ -284,21 +374,23 @@ export default function App() {
     };
 
     const pushRoute = (r: Route): void => {
+        const n = normalizeRoute(r);
         history.pushState(
             { fudgeApp: ++seqRef.current },
             "",
-            routeUrl(r)
+            routeUrl(n)
         );
-        applyRoute(r);
+        applyRoute(n);
     };
 
     const replaceRoute = (r: Route): void => {
+        const n = normalizeRoute(r);
         history.replaceState(
             { fudgeApp: seqRef.current },
             "",
-            routeUrl(r)
+            routeUrl(n)
         );
-        applyRoute(r);
+        applyRoute(n);
     };
 
     const leaveToGrid = (): void => {
@@ -651,7 +743,7 @@ export default function App() {
     // the grid. Landing on a connecting entry goes idle (no auto-retry).
     useEffect(() => {
         const onPop = (): void => {
-            const next = parseRoute(location.search);
+            const next = normalizeRoute(parseRoute(location.search));
             const cur = navRef.current;
 
             const staysInSession =
@@ -777,19 +869,24 @@ export default function App() {
 
     /** Saved-list click: enter the same wizard flow carrying the record. */
     const startSaved = (rec: SavedDevice): void => {
-        const m = manifests.find((x) => x.id === rec.manifestId);
-        if (!m) return;
-        const t = manifestTargets(m)[rec.targetIndex];
-        if (!t || !webDemoRunnable(m)) return;
+        // Resolve through the invariant: a stale rec.targetIndex (record
+        // saved before a manifest gained/reshuffled targets) self-heals by
+        // relocating to the target that offers rec.setupOption.
+        const res = resolveSel({
+            moduleId: rec.manifestId,
+            targetIndex: rec.targetIndex,
+            setupOption: rec.setupOption,
+        });
+        if (!res || !webDemoRunnable(res.m)) return;
         pushRoute({
             sel: {
-                moduleId: m.id,
-                targetIndex: rec.targetIndex,
-                setupOption: rec.setupOption,
+                moduleId: res.m.id,
+                targetIndex: res.index,
+                setupOption: res.option,
             },
             screen: "connecting",
         });
-        void startConnection(m, t, rec.setupOption, rec);
+        void startConnection(res.m, res.t, res.option, rec);
     };
 
     const removeSaved = (rec: SavedDevice): void => {
@@ -881,23 +978,34 @@ export default function App() {
         dumpOutcomeRef.current?.("skip");
     };
 
-    const sendSetting = (w: DecodedWidget, value: number | string): void => {
-        // Per libpak semantics: a widget change updates the value host-side
-        // and on_setting_changed merely notifies the module - no echo is
-        // expected. This map IS the host-side store, so apply the new value
-        // here immediately (tick-driven re-renders would otherwise reset the
-        // controls); genuine pak_rt_set_widget events still overwrite it.
-        setWidgets((prev) => {
-            const cur = prev.get(w.name);
-            if (!cur) return prev;
-            const next: DecodedWidget = { ...cur, value };
-            if (w.type === WidgetType.Slider && cur.slider) {
-                next.slider = { ...cur.slider, v: Number(value) };
-            }
-            return new Map(prev).set(w.name, next);
-        });
-        clientRef.current?.setSetting({ name: w.name, type: w.type, value });
-    };
+    // Stable identity so memoized widget views skip tick-driven App re-renders.
+    const sendSetting = useCallback(
+        (
+            w: DecodedWidget,
+            value: number | string,
+            bands?: { name: string; value: number; min: number; max: number }[]
+        ): void => {
+            // Per libpak semantics: a widget change updates the value host-side
+            // and on_setting_changed merely notifies the module - no echo is
+            // expected. This map IS the host-side store, so apply the new value
+            // here immediately (tick-driven re-renders would otherwise reset the
+            // controls); genuine pak_rt_set_widget events still overwrite it.
+            setWidgets((prev) => {
+                const cur = prev.get(w.name);
+                if (!cur) return prev;
+                const next: DecodedWidget = { ...cur, value };
+                if (w.type === WidgetType.Slider && cur.slider) {
+                    next.slider = { ...cur.slider, v: Number(value) };
+                }
+                if (w.type === WidgetType.Equalizer && cur.equalizer && bands) {
+                    next.equalizer = { bands };
+                }
+                return new Map(prev).set(w.name, next);
+            });
+            clientRef.current?.setSetting({ name: w.name, type: w.type, value, bands });
+        },
+        [],
+    );
 
     /** Built-in screens + debug terminal -> on_custom_command argv. */
     const sendCustomCommand = (args: string[]): void => {

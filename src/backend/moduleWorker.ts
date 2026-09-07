@@ -29,6 +29,8 @@ export interface WorkerSetSetting {
     name: string;
     type: number;
     value: number | string;
+    /** Equalizer widgets: the complete new band array. */
+    bands?: { name: string; value: number; min: number; max: number }[];
 }
 
 export interface WorkerCommandMessage {

@@ -675,7 +675,12 @@ export class Module {
      * the callback returns.
      */
     setWidgetValue(
-        v: { name: string; type: number; value: number | string },
+        v: {
+            name: string;
+            type: number;
+            value: number | string;
+            bands?: { name: string; value: number; min: number; max: number }[];
+        },
         job = 0
     ): number {
         const strs: number[] = [];
@@ -684,14 +689,21 @@ export class Module {
             strs.push(p);
             return p;
         };
+        const blocks: number[] = [];
+        const alloc = (bytes: number): number => {
+            const p = this.alloc(bytes, 4);
+            blocks.push(p);
+            return p;
+        };
         const p = this.alloc(32, 4); // sizeof(PakWidget)
-        writeSettingWidget(this.mem, p, v, allocStr);
+        writeSettingWidget(this.mem, p, v, allocStr, alloc);
         const namePtr = allocStr(v.name);
         try {
             // on_setting_changed(mod, job, name, setting)
             return this.callFn("on_setting_changed", this.modPtr, job, namePtr, p);
         } finally {
             this.free(p);
+            for (const b of blocks) this.free(b);
             for (const s of strs) this.free(s);
         }
     }

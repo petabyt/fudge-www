@@ -14,12 +14,21 @@ Structure:
 - src/components/App.tsx: demo UI (Preact) — connection wizard
   (target grid grouped by company+deviceType, then transport picker with a
   module combobox when several modules share a transport, then optional setup
-  options, connecting, dashboard). Screens live in src/screens/. Module manifests come in
+  options, connecting, dashboard). Dashboard = responsive widget grid
+  (EQ/graph cards span the full row, buttons stay intrinsic; dropdowns span 2
+  columns and render as vertical segmented lists; booleans are pill switches;
+  equalizer = band-count-aware vertical sliders; earbud dashboards stack
+  mirrored bud glyphs + a case glyph over the L/R/case battery pills).
+  Screens live in src/screens/. Module manifests come in
   compile-time (see below), no runtime JSON fetch. URL params: ?module=<manifest id> (default dummy),
   optional ?target=<index>, ?option=<setup option>, plus ?screen=<option|connecting|dashboard> so every
   step is a real history entry — forward transitions pushState, Back/Cancel/Disconnect use history.back()
   (popstate reconciles: leaving a session cancels job 1 + tears down, re-entering "connecting" shows an
-  idle Connect button instead of auto-retrying, dead dashboard entries bounce to the grid). Fresh deep
+  idle Connect button instead of auto-retrying, dead dashboard entries bounce to the grid). Every route
+  passes through normalizeRoute/resolveSel: target + setup option are always known and consistent before
+  connecting/dashboard — the option defines the module session, so a target not offering it relocates
+  to one that does (stale saved-record targetIndex / deep links self-heal), a dead option is dropped and
+  the screen downgrades. Fresh deep
   links without screen= keep auto-connecting. JS-module targets (webDemoRunnable() = false) render an
   Android-app advert dialog instead of connecting. Connect flow: picker opens in-gesture first (grant
   lands host-side), then worker runs on_try_connect via the "connect" command; success triggers
@@ -51,6 +60,7 @@ Structure:
   - structs.ts: ALL wasm32 struct layouts + codecs in one place (PakModule, widgets, file metadata,    PakSavedConnection, PakBt*/PakGatt*), each a plain TS class mirroring libpak/include/*.h with
     explicit sequential read()/write() driven by private Reader/Writer cursors (cursor.align()
     marks where clang pads; PakBt*/PakGatt* `priv` is skipped — handles are mirrored host-side;
+    dropdown index_value -1 = nothing selected — UI renders no active item;
     libpak's `_pad_pointer` is a zero-length array on wasm32, so removing it changes nothing
     there). PakWidget (32B: title, group enum, disabled, type, union) carries NO name — the name
     rides as a separate argument on pak_rt_set_widget (NULL widget = delete) and

@@ -75,6 +75,46 @@ describe("headless module flow (dummy.wasm + sim backend)", () => {
         assert.match(propChanged, /bool/);
     });
 
+    it("decodes the earbuds equalizer and passes bands back", async () => {
+        const mod = await loadModule("earbuds");
+        type EqWidget = {
+            name: string;
+            equalizer?: {
+                bands: { name: string; value: number; min: number; max: number }[];
+            };
+        };
+        let eq: EqWidget | null = null;
+        mod.on("widget", (w) => {
+            if ((w as EqWidget).name === "eq") eq = w as EqWidget;
+        });
+        mod.init();
+        assert.ok(eq, "eq widget registered");
+        const eqW: EqWidget = eq;
+        const bands = eqW.equalizer?.bands ?? [];
+        assert.equal(bands.length, 5);
+        assert.deepEqual(
+            bands.map((b) => b.name),
+            ["60", "250", "1k", "4k", "12k"]
+        );
+        // band drag: full array rides into on_setting_changed
+        const logs: string[] = [];
+        mod.on("log", ({ text }) => logs.push(text));
+        const bandsOut = bands.map((b, i) => ({ ...b, value: i * 2 }));
+        assert.equal(
+            mod.setWidgetValue(
+                { name: "eq", type: WidgetType.Equalizer, value: 0, bands: bandsOut },
+                7
+            ),
+            0
+        );
+        for (let i = 0; i < bandsOut.length; i++) {
+            assert.ok(
+                logs.some((l) => l.includes(`eq band ${bandsOut[i].name} = ${i * 2}`)),
+                `band ${bandsOut[i].name} not logged`
+            );
+        }
+    });
+
     it("runs custom commands through on_custom_command", async () => {
         const mod = await loadModule();
         mod.init();

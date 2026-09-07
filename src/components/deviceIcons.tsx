@@ -58,7 +58,7 @@ const TRANSPORT_FILE: Record<number, string> = {
 // here (Vite needs a static pattern; this brace list must stay in sync with
 // FILE_BY_TYPE and TRANSPORT_FILE above).
 const loaders = import.meta.glob<string>(
-    "/node_modules/@material-symbols/svg-400/sharp/{bluetooth,camera,camera_video,car_repair,chair,delete,desk,devices_other,directions_car,dirty_lens,doorbell,drone,earbuds,eyeglasses,fitness_center,gamepad,graphic_eq,headphones,home,monitor_heart,navigation,pedal_bike,photo_camera,print,public,scooter,sd_card,settings_remote,speaker_group,tools_power_drill,tv,two_wheeler,usb,videocam,watch,wifi,wifi_tethering}.svg",
+    "/node_modules/@material-symbols/svg-400/sharp/{bluetooth,camera,camera_video,car_repair,chair,delete,desk,devices_other,directions_car,dirty_lens,doorbell,drone,earbud_case,earbuds,eyeglasses,fitness_center,gamepad,graphic_eq,headphones,home,monitor_heart,navigation,pedal_bike,photo_camera,print,public,scooter,sd_card,settings_remote,speaker_group,tools_power_drill,tv,two_wheeler,usb,videocam,watch,wifi,wifi_tethering}.svg",
     { query: "?raw", import: "default" }
 ) as Record<string, () => Promise<string>>;
 
@@ -91,6 +91,12 @@ export function loadDeviceIcon(deviceType: string | undefined): Promise<string> 
 /** Fetch the raw SVG markup for a connection transport. */
 export function loadTransportIcon(transport: number): Promise<string> {
     return loadByFile(TRANSPORT_FILE[transport] ?? FALLBACK_FILE);
+}
+
+/** Fetch a symbol by its exact file stem (e.g. "earbud_case") — for glyphs
+ * that don't map to a device type or transport. */
+export function loadNamedIcon(file: string): Promise<string> {
+    return loadByFile(file);
 }
 
 /** Async icon span; fetches just this SVG chunk on demand. */

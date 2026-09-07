@@ -11,6 +11,7 @@ export enum WidgetType {
     String,
     Dropdown,
     Graph,
+    Equalizer,
 }
 
 /** enum WidgetGroup (libpak/include/runtime.h) */
