@@ -1,6 +1,138 @@
 /* Styles for the /app demo (connection wizard + session).
    Loaded separately from site.css; classes use the app- prefix. */
 
+/* app frame: viewport-locked shell (sidebar + scrolling content) — the app
+   page is a full-height application, not a scrolling document */
+body.app-body {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+body.app-body main {
+  height: 100%;
+  min-height: 0;
+}
+
+.app-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.app-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* sidebar: persistent rail — site screens (app mode) or the connected
+   module's screens (session mode); horizontal top bar on narrow screens */
+.app-side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 13rem;
+  border-right: 4px solid var(--border-strong);
+  background: var(--surface);
+  overflow-y: auto;
+}
+
+.app-side-brand {
+  padding: 0.6rem 1rem;
+  border-bottom: 4px solid var(--border-strong);
+}
+
+.app-side-brand a {
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.app-side-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.7rem 1rem;
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 4px solid var(--border-strong);
+}
+
+.app-side-item:hover {
+  background: var(--surface-hover);
+}
+
+.app-side-item.active {
+  background: var(--surface-active);
+}
+
+.app-side-item .app-side-icon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  display: block;
+  fill: var(--muted);
+}
+
+.app-side-item.active .app-side-icon svg {
+  fill: var(--accent);
+}
+
+.app-side-spacer {
+  flex: 1;
+}
+
+/* disconnect: reddish tint to read as a destructive exit */
+.app-side-exit {
+  color: var(--red);
+}
+
+.app-side-exit .app-side-icon svg {
+  fill: var(--red);
+}
+
+/* modules catalogue (read-only) */
+.app-module {
+  border: 4px solid var(--border-strong);
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.app-module > b {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.app-module-desc {
+  margin: 0 0 0.25rem;
+}
+
+.app-module-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* about screen */
+.app-about h2,
+.app-modules h2 {
+  margin: 1.25rem 0 0.5rem;
+}
+
+.app-about ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.app-about li {
+  margin: 0.25rem 0;
+}
+
 .app-wrap {
   width: 50%;
   margin: 0 auto;
@@ -42,6 +174,41 @@
   padding: 0.5rem 0.75rem;
   margin-bottom: 1rem;
   font-size: 0.9rem;
+}
+
+/* browser support panel on the connecting screen */
+.app-support p {
+  margin: 0.4rem 0;
+}
+
+.app-support .app-support-recheck {
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.app-flag-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.app-flag-hint code {
+  background: var(--bg-deep);
+  padding: 0 0.3rem;
+  font-size: 0.85rem;
+}
+
+.app-flag-copy {
+  cursor: pointer;
+  user-select: none;
+  border: 2px solid var(--border);
+  padding: 0 0.35rem;
+  font-size: 0.78rem;
+}
+
+.app-flag-copy:hover {
+  background: var(--surface-hover);
 }
 
 .app-saved h2 {
@@ -383,38 +550,12 @@
   resize: vertical;
 }
 
-/* connected session: left screen nav + right screen container */
+/* connected session: screen container — module screens switch via the
+   sidebar (session mode) */
 .app-session {
   display: flex;
-  width: 100%;
-  min-height: calc(100svh - var(--nav-h));
-  align-items: stretch;
-}
-
-.app-screen-nav {
-  display: flex;
   flex-direction: column;
-  flex-shrink: 0;
-  width: 13rem;
-  border-right: 4px solid var(--border-strong);
-  background: var(--surface);
-}
-
-.app-screen-nav-item {
-  padding: 0.75rem 1rem;
-  cursor: pointer;
-  user-select: none;
-  border-bottom: 4px solid var(--border-strong);
-}
-
-.app-screen-nav-item:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.app-screen-nav-item.active {
-  background: var(--surface-active);
-  color: var(--text);
+  min-height: 0;
 }
 
 .app-screen {
@@ -435,22 +576,48 @@
 }
 
 @media (max-width: 700px) {
-  .app-session {
+  .app-shell {
     flex-direction: column;
   }
 
-  .app-screen-nav {
+  .app-side {
     width: auto;
     flex-direction: row;
+    align-items: stretch;
     overflow-x: auto;
+    overflow-y: hidden;
     border-right: 0;
     border-bottom: 4px solid var(--border-strong);
   }
 
-  .app-screen-nav-item {
-    flex-shrink: 0;
+  .app-side-brand {
+    display: flex;
+    align-items: center;
+    padding: 0.4rem 0.75rem;
     border-bottom: 0;
     border-right: 4px solid var(--border-strong);
+  }
+
+  .app-side-brand a {
+    font-size: 1rem;
+  }
+
+  .app-side-item {
+    padding: 0.55rem 0.75rem;
+    border-bottom: 0;
+    border-right: 4px solid var(--border-strong);
+  }
+
+  .app-side-label {
+    display: none;
+  }
+
+  .app-side-spacer {
+    display: none;
+  }
+
+  .app-side-exit {
+    margin-left: auto;
   }
 }
 
@@ -549,9 +716,25 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0;
-  height: 3rem;
+  gap: 2px;
+  height: auto;
   min-width: 3.6rem;
+}
+
+.app-batt-device {
+  display: inline-flex;
+  align-items: center;
+}
+
+.app-batt-device svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.app-batt-device.flip {
+  transform: scaleX(-1);
 }
 
 .app-batt-icon svg {
@@ -560,19 +743,59 @@
   fill: currentColor;
 }
 
-/* staggered widget grid (CSS columns masonry) */
+/* widget board: wrapping flex row; cards size to content, so a half-width
+   dropdown whose labels don't fit wraps its neighbour and stretches across
+   the full row (pure-CSS snap, no measurement) */
 .app-widgets {
-  columns: 16rem 3;
-  column-gap: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   margin-top: 0.75rem;
 }
 
 .app-widget {
-  break-inside: avoid;
   border: 4px solid var(--border-strong);
   background: var(--surface);
   padding: 0.75rem 1rem;
-  margin-bottom: 0.75rem;
+  flex: 1 1 15rem;
+  min-width: 0;
+  position: relative;
+}
+
+/* disabled widget: uniform veil over the whole card (the [inert] attribute
+   set from w.disabled blocks pointer + keyboard input; the border stays
+   crisp because inset: 0 stops at the padding box) */
+.app-widget[inert]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  cursor: default;
+}
+
+/* wide widgets take the whole row; buttons stay intrinsic */
+.app-widget[data-type="equalizer"],
+.app-widget[data-type="graph"] {
+  flex: 1 1 100%;
+}
+
+/* dropdowns: want half the row, but never shrink below their option labels
+   (min-content) — overflow makes the neighbour wrap and the card grow
+   full-width */
+.app-widget[data-type="dropdown"] {
+  flex: 1 1 50%;
+  min-width: min-content;
+  max-width: 100%;
+}
+
+.app-widget[data-type="button"] {
+  flex: 0 1 auto;
+  min-width: 12rem;
+}
+
+.app-widget[data-type="button"] .app-widget-btn {
+  width: auto;
+  min-width: 10rem;
 }
 
 .app-widget h4 {
@@ -582,6 +805,12 @@
 .app-widget-btn {
   display: inline-block;
   width: 100%;
+}
+
+@media (max-width: 700px) {
+  .app-widget {
+    flex-basis: 100%;
+  }
 }
 
 /* square icon-only button (e.g. debug terminal) */
@@ -605,18 +834,227 @@
   accent-color: var(--accent);
 }
 
+/* boolean switch: pill toggle, checkbox underneath */
+.app-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.app-switch input[type="checkbox"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.app-switch-pill {
+  width: 2.6rem;
+  height: 1.4rem;
+  border: 4px solid var(--border);
+  background: var(--bg-deep);
+  position: relative;
+  flex-shrink: 0;
+}
+
+.app-switch-pill::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin: 0.1rem;
+  background: var(--muted);
+}
+
+.app-switch input:checked + .app-switch-pill {
+  background: var(--accent);
+}
+
+.app-switch input:checked + .app-switch-pill::after {
+  transform: translateX(1.1rem);
+  background: #fff;
+}
+
+.app-switch-label {
+  color: var(--muted);
+}
+
+/* segmented control for small dropdowns: horizontal row; items share the
+   card width, min-content keeps labels honest so the card can snap wide */
+.app-seg {
+  display: flex;
+}
+
+.app-seg-item {
+  flex: 1 1 auto;
+  min-width: auto;
+  padding: 0.4rem 0.6rem;
+  text-align: center;
+  border: 4px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-seg-item + .app-seg-item {
+  border-left: 0;
+}
+
+.app-seg-item:hover {
+  background: var(--surface-hover);
+}
+
+.app-seg-item.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #10161c;
+}
+
+/* equalizer: flexbox distributes the row among bands (few bands -> chunky
+   up to the 4rem cap, many bands -> thin); fixed slider height */
+.app-eq {
+  display: flex;
+  justify-content: space-evenly;
+  align-items: end;
+  gap: 0.5rem;
+  padding: 0.25rem 0 0;
+}
+
+.app-eq-band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1 1 0;
+  min-width: 1.8rem;
+  max-width: 4rem;
+}
+
+/* range inputs: the input element itself is the track (no track pseudo-elements —
+   the engine auto-centers the thumb and keeps travel flush at the extremes) */
+.app-slider input[type="range"] {
+  flex: 1;
+  height: 1.4rem;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.app-eq-band input[type="range"] {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 1.8rem;
+  height: 11rem;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.app-eq-value {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-eq-name {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* graph area fill */
+.app-graph-area {
+  fill: color-mix(in srgb, var(--accent) 22%, transparent);
+  stroke: none;
+}
+
 .app-slider {
   display: flex;
   align-items: center;
   gap: 0.6rem;
 }
 
+/* shared track chrome: painted on the input box itself (the equalizer
+   keeps its own layered background below — dark slot + lit tick blocks) */
 .app-slider input[type="range"] {
-  flex: 1;
-  accent-color: var(--accent);
-  padding: 0;
-  border: 0;
-  background: transparent;
+  background: var(--bg-deep);
+  border: 4px solid var(--border);
+}
+
+.app-slider input[type="range"]:hover {
+  background: var(--surface-hover);
+}
+
+/* equalizer: vintage rack-fader look — dark slot in both themes, column of
+   white blocks below the knob (sized to the thumb center via --eq-fill) */
+.app-eq-band input[type="range"] {
+  background:
+    repeating-linear-gradient(
+        to top,
+        #fff 0 0.35rem,
+        transparent 0.35rem 0.78rem
+      )
+      bottom / 100% calc((100% - 1.6rem) * var(--eq-fill, 0.5) + 0.8rem)
+      no-repeat,
+    #10161c;
+  border: 4px solid var(--border);
+}
+
+.app-eq-band input[type="range"]:hover {
+  background:
+    repeating-linear-gradient(
+        to top,
+        #fff 0 0.35rem,
+        transparent 0.35rem 0.78rem
+      )
+      bottom / 100% calc((100% - 1.6rem) * var(--eq-fill, 0.5) + 0.8rem)
+      no-repeat,
+    #1b222b;
+}
+
+.app-slider input[type="range"]::-webkit-slider-thumb,
+.app-eq-band input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 0;
+  background: var(--surface);
+  border: 4px solid var(--border-strong);
+  cursor: pointer;
+}
+
+.app-slider input[type="range"]::-moz-range-thumb,
+.app-eq-band input[type="range"]::-moz-range-thumb {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 0;
+  background: var(--surface);
+  border: 4px solid var(--border-strong);
+  cursor: pointer;
+}
+
+/* EQ knob is wider than the thicker slot, keeping the fader-cap overhang */
+.app-eq-band input[type="range"]::-webkit-slider-thumb {
+  width: 2rem;
+}
+
+.app-eq-band input[type="range"]::-moz-range-thumb {
+  width: 2rem;
+}
+
+.app-slider input[type="range"]:active::-webkit-slider-thumb,
+.app-eq-band input[type="range"]:active::-webkit-slider-thumb {
+  border-color: var(--accent);
+}
+
+.app-slider input[type="range"]:active::-moz-range-thumb,
+.app-eq-band input[type="range"]:active::-moz-range-thumb {
+  border-color: var(--accent);
 }
 
 .app-graph {

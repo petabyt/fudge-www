@@ -5,6 +5,7 @@ import App from "../components/App";
 ---
 
 <Base
+  app
   title="Fudge Web - Connect to cameras and earbuds in right in your browser"
   description="Connect to your your Fujifilm cameras, earbuds, and more right in your browser. No download required."
   keywords={[
@@ -46,4 +47,11 @@ import App from "../components/App";
   importMap={{ "pak:runtime": "/jsapi.js", "pak:bt": "/jsapi.js" }}
 >
   <App client:only="preact" />
+  {import.meta.env.PROD && (
+    <script is:inline>
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/app-sw.js", { scope: "/app" });
+      }
+    </script>
+  )}
 </Base>

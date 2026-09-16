@@ -21,6 +21,7 @@ env:
 	-v "$$HOME/Documents/fantasyfudge/modules/dummy:/dummy" \
 	-v "$$HOME/Documents/fantasyfudge/modules/libfurble:/libfurble" \
 	-v "$$HOME/Documents/fantasyfudge/modules/ptp2:/ptp2" \
+	-v "$$HOME/Documents/vcam:/vcam" \
 	opencode
 
 copy:

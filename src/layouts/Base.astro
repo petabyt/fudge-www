@@ -23,6 +23,11 @@ interface Props {
   /** Bare-specifier → URL map, inlined as a <script type="importmap">.
    *  Must land in <head> before any module scripts (used by /app/). */
   importMap?: Record<string, string>;
+  /** App page: no site nav/footer, and the only page advertising the PWA
+   * (manifest link). Marketing pages keep the full site frame. */
+  app?: boolean;
+  /** Emit <meta name="robots" content="noindex"> (404 and other non-pages). */
+  noindex?: boolean;
 }
 
 const {
@@ -36,6 +41,8 @@ const {
   ldJson,
   css,
   importMap,
+  app,
+  noindex,
 } = Astro.props;
 const twitter = twitterHandle ?? "danielcdev";
 const importMapJson = importMap
@@ -51,11 +58,13 @@ const ogImageAbs = ogImage ? new URL(ogImage, site).href : undefined;
   <head>
     <meta charset="utf-8">
     {importMapJson && <script type="importmap" is:inline set:html={importMapJson} />}
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <meta name="viewport" content={app ? "width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover" : "width=device-width, initial-scale=1.0, user-scalable=yes"}>
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
+    {app && <link rel="manifest" href="/manifest.webmanifest">}
     <title>{title}</title>
     <meta name="title" content={title} />
     {description && <meta name="description" content={description} />}
+    {noindex && <meta name="robots" content="noindex" />}
     {keywords && <meta name="keywords" content={keywords.join(", ")} />}
     <meta name="author" content="Daniel Cook" />
     <link rel="canonical" href={canonical} />
@@ -82,28 +91,32 @@ const ogImageAbs = ogImage ? new URL(ogImage, site).href : undefined;
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242424" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f0f0" />
   </head>
-  <body>
-    <nav>
-      <a href="/" class="brand">Fudge</a>
-      <input type="checkbox" id="nav-menu" class="nav-check">
-      <label for="nav-menu" class="nav-toggle" aria-label="Menu"><Fragment set:html={menuIcon} /></label>
-      <div class="nav-links">
-        <a href="/supported/"><Fragment set:html={devicesIcon} />Supported Devices</a>
-        <!--<a href="/app/">Demo</a>-->
-        <a href="https://github.com/petabyt/fantasyfudge"><Fragment set:html={codeIcon} />Source Code</a>
-      </div>
-    </nav>
+  <body class={app ? "app-body" : undefined}>
+    {!app && (
+      <nav>
+        <a href="/" class="brand">Fudge</a>
+        <input type="checkbox" id="nav-menu" class="nav-check">
+        <label for="nav-menu" class="nav-toggle" aria-label="Menu"><Fragment set:html={menuIcon} /></label>
+        <div class="nav-links">
+          <a href="/supported/"><Fragment set:html={devicesIcon} />Supported Devices</a>
+          <!--<a href="/app/">Demo</a>-->
+          <a href="https://github.com/petabyt/fantasyfudge"><Fragment set:html={codeIcon} />Source Code</a>
+        </div>
+      </nav>
+    )}
 
     <main>
       <slot />
     </main>
 
-    <footer>
-      <div class="footer-links">
-        <a href="/help/">Help</a>
-        <a href="/transparency/">Transparency</a>
-      </div>
-      <p>&copy; 2023-2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a></p>
-    </footer>
+    {!app && (
+      <footer>
+        <div class="footer-links">
+          <a href="/help/">Help</a>
+          <a href="/transparency/">Transparency</a>
+        </div>
+        <p>&copy; 2023-2026 Fudge by <a href="https://danielc.dev/">Daniel Cook</a>, <a href="https://futo.org/">FUTO</a></p>
+      </footer>
+    )}
   </body>
 </html>

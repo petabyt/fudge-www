@@ -1,0 +1,24 @@
+{
+    "name": "Fudge",
+    "short_name": "Fudge",
+    "description": "Control your gadgets from the browser.",
+    "id": "/app",
+    "start_url": "/app",
+    "scope": "/app",
+    "display": "standalone",
+    "background_color": "#242424",
+    "theme_color": "#1a1a1a",
+    "icons": [
+        {
+            "src": "/pwa-icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        },
+        {
+            "src": "/favicon.ico",
+            "sizes": "32x32",
+            "type": "image/x-icon"
+        }
+    ]
+}

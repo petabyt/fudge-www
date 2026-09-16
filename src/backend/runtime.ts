@@ -236,6 +236,21 @@ export class Module {
             });
             return 0;
         };
+        e.pak_rt_add_folder_info = (
+            _mod: number,
+            storage: number,
+            path: number,
+            nItems: number,
+            sortedBy: number
+        ) => {
+            this.emit("folder", {
+                storage: this.mem.cstring(storage),
+                path: this.mem.cstring(path),
+                n_items: nItems,
+                sorted_by: sortedBy,
+            });
+            return 0;
+        };
         e.pak_rt_set_tick_interval = (mod: number, us: number) => {
             this.emit("tickInterval", { us });
             return 0;
@@ -298,6 +313,45 @@ export class Module {
             this.emit("log", { source: "global", text: `fatal: ${vlog(fmt, argsPtr)}` });
             return 0;
         };
+        // Temporary libusb_* stubs so modules with the USB transport
+        // (ptp2) still instantiate; the real wasm libusb layer will replace
+        // them. All transfers/devices error out without a host radio.
+        e.libusb_init = (ctx: number): number => {
+            if (ctx) this.mem.setU32(ctx, 0x1); // fake context handle
+            return 0;
+        };
+        e.libusb_open = (): number => -1;
+        e.libusb_close = (): void => {};
+        e.libusb_claim_interface = (): number => -1;
+        e.libusb_release_interface = (): number => -1;
+        e.libusb_set_auto_detach_kernel_driver = (): number => -1;
+        e.libusb_set_interface_alt_setting = (): number => -1;
+        e.libusb_clear_halt = (): number => -1;
+        e.libusb_bulk_transfer = (
+            _dev: number,
+            _ep: number,
+            _data: number,
+            _len: number,
+            transferred: number
+        ): number => {
+            if (transferred) this.mem.setU32(transferred, 0);
+            return -1;
+        };
+        e.libusb_interrupt_transfer = (
+            _dev: number,
+            _ep: number,
+            _data: number,
+            _len: number,
+            transferred: number
+        ): number => {
+            if (transferred) this.mem.setU32(transferred, 0);
+            return -1;
+        };
+        e.libusb_control_transfer = (): number => -1;
+        e.libusb_get_device_descriptor = (): number => -1;
+        e.libusb_get_config_descriptor = (): number => -1;
+        e.libusb_free_config_descriptor = (): void => {};
+        e.libusb_get_max_packet_size = (): number => -5; // LIBUSB_ERROR_NOT_FOUND
 
         const bt = btImports({
             mem: this.mem,
@@ -738,6 +792,8 @@ export interface ModuleEvents {
     /** pak_rt_set_widget; deleted=true means the widget was removed */
     widget: ReturnType<typeof decodeWidget> | { name: string; deleted: true };
     storage: { name: string } & Record<string, unknown>;
+    /** pak_rt_add_folder_info: folder declared with its item count */
+    folder: { storage: string; path: string; n_items: number; sorted_by: number };
     tickInterval: { us: number };
     progress: { job: number; percent: number };
     fileMetadata: { index: number; storage: string; path: string } & Record<string, unknown>;

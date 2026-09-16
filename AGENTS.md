@@ -1,6 +1,11 @@
 this is a typescript implementation of libpak, a bluetooth/wifi/usb sandbox/framework for
 connecting to and controlling various types of gadgets, plus the Fudge marketing site.
 
+Content: ALL marketing and user-facing text (page copy, summaries, feature lists, help text) is
+written by Daniel — don't author or polish it. Add a clearly-marked placeholder instead, and when
+editing anything with existing wording, preserve Daniel's text wherever possible (restructure code
+around it, don't rewrite it).
+
 Stack: Astro 7 site with a Preact island hosting the libpak web demo. Single project at repo root.
 Site config lives in astro.config.ts (must be .ts, not .mjs — Astro 7's rolldown loader can't parse
 TS syntax in .mjs). site = https://fudge.fm, base = /. Deployed on Cloudflare Pages (public/_headers).
@@ -11,7 +16,14 @@ Structure:
   targets/fujifilm.astro (target page), targets/fujifilm2.astro (PROTOTYPE redesign of the fujifilm
   page — not in sitemap.xml, delete when the redesign is promoted)
 - src/layouts/: Base.astro (m.css nav/footer shell; nav is hardcoded here), Page.astro (article wrapper)
-- src/components/App.tsx: demo UI (Preact) — connection wizard
+- src/components/App.tsx: demo UI (Preact) — viewport-locked app frame
+  (body.app-body: 100dvh, overflow hidden, safe-area insets; .app-shell =
+  Sidebar + scrolling .app-content) with an app sidebar (src/screens/
+  Sidebar.tsx) that swaps content by state: app mode (Connect/Modules/About,
+  icons + labels, pushRoute navigation — modules/about are context-free
+  Route.screens normalizeRoute passes through) vs session mode (the
+  connected module's screens incl. Disconnect; module screens are session
+  state, not history). Then the connection wizard
   (target grid grouped by company+deviceType, then transport picker with a
   module combobox when several modules share a transport, then optional setup
   options, connecting, dashboard). Dashboard = responsive widget grid
@@ -19,6 +31,7 @@ Structure:
   columns and render as vertical segmented lists; booleans are pill switches;
   equalizer = band-count-aware vertical sliders; earbud dashboards stack
   mirrored bud glyphs + a case glyph over the L/R/case battery pills).
+  Modules/About are read-only app screens (manifest catalogue, credits).
   Screens live in src/screens/. Module manifests come in
   compile-time (see below), no runtime JSON fetch. URL params: ?module=<manifest id> (default dummy),
   optional ?target=<index>, ?option=<setup option>, plus ?screen=<option|connecting|dashboard> so every
@@ -140,8 +153,34 @@ it. Prod uses public/_headers (note: astro preview does NOT apply _headers, so S
 degrade there; use `npm run dev` or real Cloudflare Pages for full BT). Without a SAB all bridge calls
 return PAK_ERR_UNSUPPORTED (single console hint).
 
+Offline/PWA: the pak-pwa integration (pwaBuild in astro.config.ts) emits dist/app-sw.js at build time —
+a dependency-free service worker registered on /app only (scope "/app") that precaches the app-critical
+files (shell, chunks, jsapi.js, css, favicon, manifest/icon, modules/*.wasm+json — marketing pages and
+images are deliberately outside scope) and serves them offline. It injects COOP/COEP into every response
+it serves (crossOriginIsolated stays true offline; also fixes astro preview once registered). Versions
+are content hashes — silent auto-update (skipWaiting + clients.claim), old caches purged on activate.
+public/manifest.webmanifest + pwa-icon.svg make /app installable. Registration is PROD-only (app.astro);
+`/app-sw.js` must stay Cache-Control: no-cache in _headers so updates byte-check each visit.
+
+Module signatures: manifests may carry `signature` — `{ alg: "RS256", key: <b64 SPKI pubkey>,
+value: <b64 sig over the raw .wasm/.js bytes> }` (RSASSA-PKCS1-v1_5 + SHA-256). `tools/sign.sh
+<master-key.pem> [ids...]` (openssl + jq; run from the repo root) signs every module's blob and
+rewrites its manifest — re-run after any blob rebuild. The master key lives on the maintainer's
+machine, never in the repo (.gitignore *.pem). Verification is advisory: moduleWorker checks the
+fetched blob against the manifest key before Module.load and reports
+`module signature: ok|missing|invalid` to the debug terminal + console.warn, but never blocks
+loading (src/backend/signature.ts, node-tested via crypto.webcrypto). The app pins the maintainer's
+public key (PINNED_KEY in signature.ts, extracted from a signed manifest) — manifests embedding a
+different key report invalid even though nothing blocks; rotation = replace the constant + release.
+Unsigned modules (e.g. the dummy prototype before a re-sign) report missing.
+
 Commands:
 - npm run dev / build / preview: astro dev server (:4321), static build to dist/, serve dist/
+- npm run lint:knip: knip dead-code scan (knip.json). Entry config covers the things imports can't
+  see: the client:only island (App.tsx), the importmap-loaded jsapi chunk, the URL-spawned module
+  worker, the CLI, tests, and Page.astro (referenced only from markdown frontmatter). vite is
+  ignore-listed (direct type import in astro.config.ts); virtual:pak-manifests needs
+  rules.unresolved=off.
 - npm run cli: tsc -p tsconfig.node.json -> dist-cli/ then node dist-cli/cli.js [path/to.wasm]
   [--setup=x] [--all]; single-module mode auto-discovers first sorted *.wasm in modules/, runs
   init() + tryConnectBluetooth(1) (findConnection fallback) + runTest(1); exit 0 only if they

@@ -1,11 +1,14 @@
 /// <reference lib="webworker" />
 import { Module } from "./runtime.js";
 import { mailboxBridge, BT_EVENT, type BtEvent } from "./moduleBridge.js";
+import { verifyModuleSignature, type ModuleSignature } from "./signature.js";
 
 export interface WorkerInitMessage {
     type: "init";
     wasmUrl: string;
     setupOption?: string;
+    /** Advisory blob signature from the manifest (log-only, never blocks). */
+    signature?: ModuleSignature;
     bridgePort?: MessagePort;
     bridgeSab?: SharedArrayBuffer;
 }
@@ -98,6 +101,16 @@ async function init(msg: WorkerInitMessage): Promise<void> {
     try {
         post({ type: "status", status: "loading" });
         const bytes = new Uint8Array(await (await fetch(msg.wasmUrl)).arrayBuffer());
+        // Signature is advisory: report the verdict and move on (log-only).
+        const verdict = await verifyModuleSignature(bytes, msg.signature);
+        post({
+            type: "event",
+            name: "log",
+            payload: { source: "app", text: `module signature: ${verdict}` },
+        });
+        if (verdict !== "ok") {
+            console.warn(`module signature verification: ${verdict} (${msg.wasmUrl})`);
+        }
         const bridge =
             msg.bridgePort && msg.bridgeSab
                 ? mailboxBridge(msg.bridgePort, msg.bridgeSab, { onSend: drainEvents })
@@ -118,6 +131,7 @@ async function init(msg: WorkerInitMessage): Promise<void> {
             "screen",
             "widget",
             "storage",
+            "folder",
             "progress",
             "fileMetadata",
             "fileThumbnail",

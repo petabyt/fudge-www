@@ -8,3 +8,4 @@ modules/
 dist-test/
 libfurble/
 dummy/
+*.pem

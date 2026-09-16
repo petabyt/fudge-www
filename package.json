@@ -13,7 +13,8 @@
     "build:test": "tsc -p tsconfig.test.json",
     "test": "npm run build:test && node --test dist-test/tests/*.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "typecheck:node": "tsc -p tsconfig.node.json --noEmit"
+    "typecheck:node": "tsc -p tsconfig.node.json --noEmit",
+    "lint:knip": "knip"
   },
   "dependencies": {
     "@material-symbols/svg-400": "^0.46.0",
@@ -24,6 +25,7 @@
     "@astrojs/preact": "^6.0.4",
     "@types/node": "^26.2.0",
     "astro": "^7.2.4",
+    "knip": "^6.35.1",
     "typescript": "^7.0.2"
   },
   "allowScripts": {

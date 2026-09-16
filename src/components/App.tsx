@@ -1,6 +1,7 @@
 import { h } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Frontend } from "../backend/frontend";
+import { browserApiStatus, type ApiHint, type RadioKind } from "../backend/apiCheck";
 import { isLinuxPlatform } from "../backend/platform";
 import { PakScreen, PakTransport, WidgetType } from "../backend/libpak.js";
 import { manifests } from "../manifests";
@@ -25,6 +26,9 @@ import {
 } from "../screens/Connecting";
 import { AdvDump } from "../screens/AdvDump";
 import { Session } from "../screens/Session";
+import { Sidebar } from "../screens/Sidebar";
+import { Modules } from "../screens/Modules";
+import { About } from "../screens/About";
 import { DeviceIcon, TransportIcon, DeleteIcon } from "./deviceIcons";
 import {
     SavedDeviceStore,
@@ -41,7 +45,7 @@ const CONNECT_JOB = 1;
  * picker always runs accept-all there. */
 const NO_FILTER = isLinuxPlatform();
 
-type Step = "target" | "transport" | "connecting" | "dashboard";
+type Step = "target" | "transport" | "connecting" | "dashboard" | "modules" | "about";
 
 interface Selection {
     company?: string;
@@ -54,10 +58,11 @@ interface Selection {
 
 /** A history entry: selection params + which screen is showing. Unsupported
  * (JS-module) targets have no screen of their own - the dialog is derived
- * in render whenever the selected manifest isn't web-runnable. */
+ * in render whenever the selected manifest isn't web-runnable. "modules"
+ * and "about" are app screens: context-free, no target/option required. */
 interface Route {
     sel: Selection;
-    screen?: "transport" | "option" | "connecting" | "dashboard";
+    screen?: "transport" | "option" | "connecting" | "dashboard" | "modules" | "about";
 }
 
 /** Transport a selection effectively uses: explicit ?transport=, else the
@@ -199,6 +204,10 @@ function resolveSel(
  * list choices) and lose screens that require a resolved target; a dropped
  * (stale) option downgrades connecting/dashboard to the option screen. */
 function normalizeRoute(r: Route): Route {
+    // App screens are context-free: no target/option invariant applies, and
+    // any accompanying selection params are irrelevant.
+    if (r.screen === "modules" || r.screen === "about")
+        return { sel: {}, screen: r.screen };
     const res = resolveSel(r.sel);
     if (!res) {
         return {
@@ -257,10 +266,53 @@ function routeUrl(r: Route): string {
 
 function viewStep(r: Route): Step {
     if (r.screen === "dashboard") return "dashboard";
+    if (r.screen === "modules" || r.screen === "about") return r.screen;
     if (r.sel.targetIndex === undefined)
         return r.sel.company ? "transport" : "target";
     if (r.screen === "transport" || r.screen === "option") return "transport";
     return r.screen ?? inferScreen(r.sel) ?? "connecting";
+}
+
+/** Which radios a target's setup option needs, from its transports. */
+function neededRadios(t: PakTarget | undefined, option?: string): RadioKind[] {
+    if (!t) return [];
+    const transports = new Set<number>();
+    for (const o of t.setupOptions ?? []) {
+        if (option === undefined || o.name === option)
+            transports.add(o.transport);
+    }
+    const out: RadioKind[] = [];
+    if (transports.has(PakTransport.BLUETOOTH)) out.push("ble", "classic");
+    if (transports.has(PakTransport.USB)) out.push("usb");
+    if (
+        transports.has(PakTransport.WIFI_AP) ||
+        transports.has(PakTransport.HOST_WIFI_AP) ||
+        transports.has(PakTransport.LOCAL_NETWORK_UDP) ||
+        transports.has(PakTransport.INTERNET)
+    )
+        out.push("wifi");
+    return out;
+}
+
+/** Turn a connect-failure message into a missing-API hint when the failure
+ * was caused by an unavailable/disabled browser API (else null). */
+function describeApiError(msg: string, option: string | undefined, t: PakTarget | undefined): ApiHint | null {
+    const st = browserApiStatus();
+    const needed = neededRadios(t, option);
+    if (/no cross-origin isolation|bridge unavailable/i.test(msg) || (!st.isolated && needed.some((r) => r !== "wifi"))) {
+        return { reason: "isolated", radios: needed.filter((r) => r !== "wifi") };
+    }
+    if (/neither web bluetooth nor web serial|not supported by this browser/i.test(msg) || !st.secure) {
+        const missing = needed.filter((r) => {
+            if (r === "ble") return !st.hasBle;
+            if (r === "classic") return !st.hasSerial;
+            if (r === "usb") return !st.hasUsb;
+            return !st.secure;
+        });
+        if (missing.length || !st.secure)
+            return { reason: st.secure ? "apis" : "insecure", radios: missing };
+    }
+    return null;
 }
 
 /** "last connected 3 hours ago" style label. */
@@ -331,6 +383,9 @@ export default function App() {
 
     const [connPhase, setConnPhase] = useState<ConnPhase>("idle");
     const [connError, setConnError] = useState<string | null>(null);
+    /** Missing-browser-API hint for the connecting screen (set when a
+     * connect failure is caused by unavailable/disabled web APIs). */
+    const [connApiHint, setConnApiHint] = useState<ApiHint | null>(null);
     const [cancelPending, setCancelPending] = useState(false);
     const [percent, setPercent] = useState<number | null>(null);
     const [logs, setLogs] = useState<string[]>([]);
@@ -427,8 +482,8 @@ export default function App() {
         setPakScreen(PakScreen.DASHBOARD);
         setPercent(null);
         setConnError(null);
+        setConnApiHint(null);
     };
-
     const routeEvent = (name: string, payload: unknown): void => {
         switch (name) {
             case "log": {
@@ -546,6 +601,7 @@ export default function App() {
         void client.init({
             wasmUrl: `${base}modules/${wasmBlobName(m)}`,
             setupOption: option,
+            signature: m.signature,
         });
 
         // Radio grant: saved attempts reconnect without a picker first
@@ -659,6 +715,9 @@ export default function App() {
                 } else {
                     setConnPhase("failed");
                     setConnError(msg);
+                    setConnApiHint(
+                        describeApiError(msg, sel.setupOption, target)
+                    );
                 }
                 return;
             }
@@ -671,6 +730,7 @@ export default function App() {
             if (runIdRef.current !== runId) return;
             setConnPhase("failed");
             setConnError(String(e));
+            setConnApiHint(describeApiError(String(e), sel.setupOption, target));
             return;
         }
         if (runIdRef.current !== runId) return;
@@ -1047,8 +1107,23 @@ export default function App() {
     // Unsupported (JS / no-web-radio) targets: the dialog is derived from the
     // selection, not a step of its own, so Back from it works like any other
     // screen.
-    const unsupported =
-        step !== "target" &&
+    /** Sidebar (app mode) navigation: app screens are context-free routes. */
+    const navigateApp = (screen: "target" | "modules" | "about"): void => {
+        if (screen === "target") {
+            pushRoute({ sel: {} });
+            return;
+        }
+        pushRoute({ sel: {}, screen });
+    };
+
+    const content = (() => {
+        if (step === "modules") {
+            return <div class="app-wrap"><Modules manifests={manifests} /></div>;
+        }
+        if (step === "about") {
+            return <div class="app-wrap"><About /></div>;
+        }
+        const unsupported =
         !!manifest &&
         !!target &&
         !webDemoChoice(manifest, effectiveTransport(sel, target) ?? 0);
@@ -1123,6 +1198,7 @@ export default function App() {
                     percent={percent}
                     logs={logs}
                     error={connError}
+                    apiHint={connApiHint}
                     cancelling={cancelPending}
                     onCancel={cancelConnect}
                     onRetry={() =>
@@ -1140,24 +1216,23 @@ export default function App() {
     }
 
     if (step === "dashboard" && target) {
-        return (
-            <Session
-                company={company}
-                deviceType={target.deviceType}
-                props={props}
-                widgets={[...widgets.values()]}
-                logs={logs}
-                screens={[...supportedScreens]}
-                activeScreen={pakScreen}
-                onSelectScreen={selectPakScreen}
-                onSetting={sendSetting}
-                onCommand={sendCommand}
-                onCustomCommand={sendCustomCommand}
-                onDisconnect={() => void disconnectDevice()}
-            />
-        );
+            return (
+                <Session
+                    company={company}
+                    deviceType={target.deviceType}
+                    props={props}
+                    widgets={[...widgets.values()]}
+                    logs={logs}
+                    activeScreen={pakScreen}
+                    onSetting={sendSetting}
+                    onCommand={sendCommand}
+                    onCustomCommand={sendCustomCommand}
+                />
+            );
     }
 
+    const st = browserApiStatus();
+    const chromium = /Chrom(e|ium)/.test(navigator.userAgent);
     return (
         <div class="app-wrap">
             <div class="app-warn">
@@ -1166,6 +1241,7 @@ export default function App() {
                 It requires bleeding-edge browser features such as <a href="https://developer.mozilla.org/en-US/docs/Web/API/WebUSB_API">WebUSB</a>,{" "}
                 <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API">Web Bluetooth</a>, and <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Serial_API">Web Serial</a>{" "}
                 that may not be supported across all OSes and browsers.
+
                 Firefox for example flat out does not support any of these features <a href="https://github.com/mozilla/standards-positions/issues/95#issuecomment-644962468">at all</a>.
             </div>
             {savedList.length ? (
@@ -1208,6 +1284,29 @@ export default function App() {
                     onClose={() => setBlocked(null)}
                 />
             ) : null}
+        </div>
+    );
+    })();
+
+    return (
+        <div class="app-shell">
+            {step === "dashboard" ? (
+                <Sidebar
+                    mode="session"
+                    onNavigate={navigateApp}
+                    screens={[...supportedScreens]}
+                    activeScreen={pakScreen}
+                    onSelectScreen={selectPakScreen}
+                    onDisconnect={() => void disconnectDevice()}
+                />
+            ) : (
+                <Sidebar
+                    mode="app"
+                    active={step === "transport" ? "target" : step}
+                    onNavigate={navigateApp}
+                />
+            )}
+            <div class="app-content">{content}</div>
         </div>
     );
 }

@@ -25,7 +25,6 @@ interface Props {
     ) => void;
     /** Debug terminal line -> on_custom_command argv. */
     onCommand: (line: string) => void;
-    onDisconnect: () => void;
 }
 
 /** Battery pill with an optional device glyph stacked above (left/right bud,
@@ -410,7 +409,6 @@ export function Dashboard({
     logs,
     onSetting,
     onCommand,
-    onDisconnect,
 }: Props) {
     const [termOpen, setTermOpen] = useState(false);
     const name =
@@ -455,9 +453,6 @@ export function Dashboard({
                     onClick={() => setTermOpen(true)}
                     dangerouslySetInnerHTML={{ __html: terminalIcon }}
                 />
-                <div class="app-btn accent-red" onClick={onDisconnect}>
-                    Disconnect
-                </div>
             </div>
             {dash.length ? (
                 <div class="app-widgets">

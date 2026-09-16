@@ -14,6 +14,13 @@ import {
 } from "../backend/manifest";
 import { DeviceIcon, TransportIcon } from "../components/deviceIcons";
 import { deviceNoun, transportName } from "../components/types";
+import {
+    API_FLAG_HINTS,
+    browserApiStatus,
+    type ApiHint,
+    type RadioKind,
+} from "../backend/apiCheck";
+import { useCallback, useState } from "preact/hooks";
 
 // ---------------------------------------------------------------------------
 // Target grid: one card per company + device type (modules merged).
@@ -183,6 +190,97 @@ export function UnsupportedTarget({
 }
 
 // ---------------------------------------------------------------------------
+// Browser support panel: what's missing and how to enable it.
+// ---------------------------------------------------------------------------
+
+const RADIO_LABELS: Record<RadioKind, string> = {
+    ble: "Web Bluetooth",
+    classic: "Web Serial",
+    usb: "Web USB",
+    wifi: "network access",
+};
+
+function CopyFlag({ flag }: { flag: string }) {
+    const [copied, setCopied] = useState(false);
+    const copy = useCallback(() => {
+        void navigator.clipboard?.writeText(flag).then(
+            () => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+            },
+            () => undefined
+        );
+    }, [flag]);
+    return (
+        <span class="app-flag-hint">
+            <code>{flag}</code>
+            <span
+                class="app-flag-copy"
+                role="button"
+                title={`Copy ${flag}`}
+                onClick={copy}
+            >
+                {copied ? "copied" : "copy"}
+            </span>
+        </span>
+    );
+}
+
+/** Shown when a connect failure traces back to missing browser APIs:
+ * what's missing, and how to enable it (Chromium flags, HTTPS). */
+export function BrowserSupportPanel({ hint }: { hint: ApiHint }) {
+    const st = browserApiStatus();
+    const chromium =
+        /Chrom(e|ium)/.test(navigator.userAgent) && !/Firefox|FxiOS/.test(navigator.userAgent);
+    return (
+        <div class="app-warn app-support">
+            {hint.reason === "insecure" ? (
+                <p>
+                    This page isn't in a secure context, so browser device
+                    APIs are unavailable. Open it over{" "}
+                    <b>HTTPS or localhost</b> and try again.
+                </p>
+            ) : (
+                <>
+                    {hint.reason === "isolated" && (
+                        <p>
+                            The page isn't <b>cross-origin isolated</b>, so the
+                            bluetooth bridge is unavailable. Open it over{" "}
+                            <b>HTTPS or localhost</b> and try again.
+                        </p>
+                    )}
+                    {hint.radios.map((r) => {
+                        const available = st[
+                            r === "ble" ? "hasBle" : r === "classic" ? "hasSerial" : "hasUsb"
+                        ];
+                        return (
+                            <p key={r}>
+                                <b>{RADIO_LABELS[r]}</b> is not available.{" "}
+                                {available ? (
+                                    "It exists but the connect was refused."
+                                ) : chromium ? (
+                                    <>
+                                        Enable the flag{" "}
+                                        <CopyFlag flag={API_FLAG_HINTS[r === "usb" ? "hasUsb" : r]} />{" "}
+                                        in <code>chrome://flags</code> and
+                                        restart the browser.
+                                    </>
+                                ) : (
+                                    "Your browser may not support this API — Chromium-based browsers do."
+                                )}
+                            </p>
+                        );
+                    })}
+                </>
+            )}
+            <p class="app-support-recheck">
+                After changing anything, reload this page and try again.
+            </p>
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Connecting screen: headline, progress, and log console.
 // ---------------------------------------------------------------------------
 
@@ -201,6 +299,8 @@ interface ConnectingProps {
     percent: number | null;
     logs: string[];
     error: string | null;
+    /** Set when the failure was caused by missing browser APIs. */
+    apiHint?: ApiHint | null;
     /** Cancel was requested; waiting for the job to acknowledge it. */
     cancelling?: boolean;
     onCancel: () => void;
@@ -214,6 +314,7 @@ export function Connecting({
     percent,
     logs,
     error,
+    apiHint,
     cancelling,
     onCancel,
     onRetry,
@@ -231,7 +332,9 @@ export function Connecting({
     return (
         <>
             <h2>{headline}</h2>
-            {phase === "failed" && error ? (
+            {phase === "failed" && apiHint ? (
+                <BrowserSupportPanel hint={apiHint} />
+            ) : phase === "failed" && error ? (
                 <p class="app-error">Error: {error}</p>
             ) : phase === "picker" ? (
                 <div class="app-picker-note">

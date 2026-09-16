@@ -1,0 +1,18 @@
+{
+    "$schema": "https://unpkg.com/knip@6/schema.json",
+    "entry": [
+        "src/pages/**/*.astro",
+        "src/layouts/Page.astro",
+        "src/components/App.tsx",
+        "src/backend/cli.ts",
+        "src/backend/jsapi.ts",
+        "src/backend/moduleWorker.ts",
+        "src/tests/*.test.ts"
+    ],
+    "project": ["src/**/*.{ts,tsx,astro}"],
+    "ignoreDependencies": ["wrangler", "vite"],
+    "ignoreExportsUsedInFile": true,
+    "rules": {
+        "unresolved": "off"
+    }
+}

@@ -238,6 +238,13 @@ export interface PakModuleManifest {
     targets?: PakTarget[];
     /** Singular form used by some manifests; treated as targets[0]. */
     target?: PakTarget;
+    /** Advisory blob signature (RS256 over the .wasm/.js bytes, pubkey
+     * embedded). Verified log-only at module load — see tools/sign.sh. */
+    signature?: {
+        alg: string;
+        key: string;
+        value: string;
+    };
 }
 
 /** Targets normalized so callers can index without caring about the form. */
