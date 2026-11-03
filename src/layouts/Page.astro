@@ -2,15 +2,26 @@
 import Base from "./Base.astro";
 
 interface Props {
-  frontmatter: { title: string };
+  frontmatter: { title: string; date?: Date };
 }
 
 const { frontmatter } = Astro.props;
+
+/* deterministic "Sep 25, 2026" formatting — no build-locale dependence */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function dateFmt(d: Date): string {
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
 ---
 
 <Base title={frontmatter.title}>
   <article>
     <h1>{frontmatter.title}</h1>
+    {frontmatter.date && (
+      <p class="post-date">
+        <time datetime={frontmatter.date.toISOString()}>{dateFmt(frontmatter.date)}</time>
+      </p>
+    )}
     <slot />
   </article>
 </Base>

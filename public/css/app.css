@@ -25,8 +25,19 @@ body.app-body main {
 .app-content {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* content column right of the sidebar: pinned action bar on top, scrolling
+   content below */
+.app-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* sidebar: persistent rail — site screens (app mode) or the connected
@@ -44,6 +55,15 @@ body.app-body main {
 .app-side-brand {
   padding: 0.6rem 1rem;
   border-bottom: 4px solid var(--border-strong);
+}
+
+/* hover like the site nav brand (nav a:hover) */
+.app-side-brand:hover {
+  background: var(--nav-hover);
+}
+
+.app-side-brand:hover a {
+  color: #fff;
 }
 
 .app-side-brand a {
@@ -65,6 +85,11 @@ body.app-body main {
 
 .app-side-item:hover {
   background: var(--surface-hover);
+}
+
+/* click lightens further, same scale as .app-btn */
+.app-side-item:active {
+  background: var(--surface-active);
 }
 
 .app-side-item.active {
@@ -139,6 +164,50 @@ body.app-body main {
   padding: 2rem 0 3rem;
 }
 
+/* android-style action bar: pinned above the scrolling content, spanning
+   the area right of the sidebar; only a bottom border separates it */
+.app-actionbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  border: 0;
+  border-bottom: 4px solid var(--border-strong);
+  background: var(--surface);
+  padding: 0.5rem 1rem;
+}
+
+.app-actionbar h1 {
+  margin: 0;
+  font-size: 1.3rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* back arrow: borderless 2rem square; site.css link colors don't touch the
+   anchor variant, and the two-class selector beats the shared .app-icon-btn
+   3rem/border/surface rules that load later in this file */
+a.app-actionbar-back,
+.app-actionbar .app-actionbar-back {
+  color: inherit;
+  text-decoration: none;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.app-actionbar-icon svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
 @media (max-width: 1100px) {
   .app-wrap {
     width: 80%;
@@ -185,30 +254,6 @@ body.app-body main {
   margin-top: 0.6rem;
   color: var(--muted);
   font-size: 0.85rem;
-}
-
-.app-flag-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.app-flag-hint code {
-  background: var(--bg-deep);
-  padding: 0 0.3rem;
-  font-size: 0.85rem;
-}
-
-.app-flag-copy {
-  cursor: pointer;
-  user-select: none;
-  border: 2px solid var(--border);
-  padding: 0 0.35rem;
-  font-size: 0.78rem;
-}
-
-.app-flag-copy:hover {
-  background: var(--surface-hover);
 }
 
 .app-saved h2 {

@@ -88,6 +88,7 @@ const ogImageAbs = ogImage ? new URL(ogImage, site).href : undefined;
     )}
     <link rel="stylesheet" href="/css/site.css">
     {css?.map((href) => <link rel="stylesheet" href={href} />)}
+    <link rel="alternate" type="application/rss+xml" title="Fudge" href="/rss.xml">
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242424" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f0f0" />
   </head>
@@ -112,6 +113,7 @@ const ogImageAbs = ogImage ? new URL(ogImage, site).href : undefined;
     {!app && (
       <footer>
         <div class="footer-links">
+          <a href="/blog/">Blog</a>
           <a href="/help/">Help</a>
           <a href="/transparency/">Transparency</a>
         </div>

@@ -164,14 +164,20 @@ export class BtHost {
             typeof location !== "undefined" &&
             new URLSearchParams(location.search).has("verbose");
         this.responder = new BridgeResponder(port, sab!);
-        port.onmessage = (ev: MessageEvent) => {
-            const msg = ev.data;
-            if (!isRequest(msg)) return;
-            void this.dispatch(msg).then(
-                (r) => this.responder.reply(msg.seq, r.rc, r.data),
-                () => this.responder.fail(msg.seq, PAK_ERR.UNDEFINED)
-            );
-        };
+        // The frontend may replace this with a router that also serves the
+        // "usb" service on the same port (see Frontend.spawn).
+        port.onmessage = (ev: MessageEvent) => this.handleMessage(ev.data);
+    }
+
+    /** Dispatch one bridge request (public so the frontend can route
+     * multiple services sharing this port). */
+    handleMessage(msg: unknown): void {
+        const req = msg as { seq: number; op: string; args: any };
+        if (!isRequest(msg)) return;
+        void this.dispatch({ op: req.op, args: req.args }).then(
+            (r) => this.responder.reply(msg.seq, r.rc, r.data),
+            () => this.responder.fail(msg.seq, PAK_ERR.UNDEFINED)
+        );
     }
 
     /** User-gesture driven grant of a BLE device from the Web Bluetooth picker.

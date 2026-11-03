@@ -1,5 +1,5 @@
-/** Capability probe for the browser APIs the connect flows depend on.
- * Pure main-thread checks — no side effects, safe to call anywhere. */
+/** Check what device APIs the browser offers — the connect flows and the
+ * help panel both read from this. */
 
 export interface ApiStatus {
     /** crossOriginIsolated (COOP/COEP) — the SAB-backed bridge. */
@@ -28,12 +28,11 @@ export function browserApiStatus(): ApiStatus {
     };
 }
 
-/** The chrome:// flags users may need to flip, per missing API. chrome://
- * pages can't be linked from the web — render as copyable text. */
-export const API_FLAG_HINTS: Record<string, string> = {
-    hasSerial: "chrome://flags/#enable-experimental-web-platform-features",
-    hasBle: "chrome://flags/#enable-web-bluetooth",
-    hasUsb: "chrome://flags/#enable-experimental-web-platform-features",
+/** Flag to suggest per radio kind; wifi needs none (nothing to enable). */
+export const API_FLAG_HINTS: Partial<Record<RadioKind, string>> = {
+    ble: "chrome://flags/#enable-web-bluetooth",
+    classic: "chrome://flags/#enable-experimental-web-platform-features",
+    usb: "chrome://flags/#enable-experimental-web-platform-features",
 };
 
 export type RadioKind = "ble" | "classic" | "usb" | "wifi";
@@ -43,8 +42,13 @@ export type RadioKind = "ble" | "classic" | "usb" | "wifi";
 export interface ApiHint {
     /** isolated: crossOriginIsolated missing (bridge dead).
      *  insecure: not a secure context (APIs absent by definition).
-     *  apis: secure context but radios missing/disabled. */
+     *  apis: secure context but radios missing/switched off. */
     reason: "isolated" | "insecure" | "apis";
     /** Radios the target needs that are unavailable. */
     radios: RadioKind[];
+    /** True when this hint came from a real failure message. The quick
+     * check on other screens can only see whether an API exists, not
+     * whether it's been switched off — a failure message knows, and wins
+     * when the two disagree. */
+    fromFailure: boolean;
 }

@@ -10,6 +10,7 @@ import {
     findGroup,
     groupChoices,
     manifestTargets,
+    targetTransports,
     webDemoChoice,
     webDemoRunnable,
     wasmBlobName,
@@ -22,6 +23,7 @@ import {
     SetupPicker,
     TargetGrid,
     UnsupportedTarget,
+    BrowserSupportPanel,
     type ConnPhase,
 } from "../screens/Connecting";
 import { AdvDump } from "../screens/AdvDump";
@@ -29,6 +31,7 @@ import { Session } from "../screens/Session";
 import { Sidebar } from "../screens/Sidebar";
 import { Modules } from "../screens/Modules";
 import { About } from "../screens/About";
+import { ActionBar } from "./ActionBar";
 import { DeviceIcon, TransportIcon, DeleteIcon } from "./deviceIcons";
 import {
     SavedDeviceStore,
@@ -281,6 +284,11 @@ function neededRadios(t: PakTarget | undefined, option?: string): RadioKind[] {
         if (option === undefined || o.name === option)
             transports.add(o.transport);
     }
+    // The option filter found nothing (option missing, unknown, or the
+    // target has no setup options at all): every transport the target
+    // offers is a candidate — its filters prove which radios it speaks.
+    if (!transports.size)
+        for (const tr of targetTransports(t)) transports.add(tr);
     const out: RadioKind[] = [];
     if (transports.has(PakTransport.BLUETOOTH)) out.push("ble", "classic");
     if (transports.has(PakTransport.USB)) out.push("usb");
@@ -296,13 +304,36 @@ function neededRadios(t: PakTarget | undefined, option?: string): RadioKind[] {
 
 /** Turn a connect-failure message into a missing-API hint when the failure
  * was caused by an unavailable/disabled browser API (else null). */
+/** Turn a failure message into a hint about which browser APIs are missing
+ * — or null when the failure looks unrelated to the browser. */
 function describeApiError(msg: string, option: string | undefined, t: PakTarget | undefined): ApiHint | null {
     const st = browserApiStatus();
     const needed = neededRadios(t, option);
+    const transports = !t
+        ? []
+        : (t.setupOptions ?? [])
+              .filter((o) => option === undefined || o.name === option)
+              .map((o) => o.transport);
+
+    let hint: ApiHint | null = null;
+
     if (/no cross-origin isolation|bridge unavailable/i.test(msg) || (!st.isolated && needed.some((r) => r !== "wifi"))) {
-        return { reason: "isolated", radios: needed.filter((r) => r !== "wifi") };
-    }
-    if (/neither web bluetooth nor web serial|not supported by this browser/i.test(msg) || !st.secure) {
+        hint = { reason: "isolated", radios: needed.filter((r) => r !== "wifi"), fromFailure: true };
+    } else if (/globally disabled/i.test(msg)) {
+        // "…API globally disabled." — the browser has the API but it's
+        // switched off (e.g. Brave's Web Bluetooth toggle). The quick check
+        // can't see this: navigator.bluetooth still exists, so name the API
+        // from the message itself, falling back to what the target needs.
+        const fromMsg: RadioKind[] = [];
+        if (/web bluetooth/i.test(msg)) fromMsg.push("ble");
+        if (/serial/i.test(msg)) fromMsg.push("classic");
+        if (/usb/i.test(msg)) fromMsg.push("usb");
+        hint = {
+            reason: "apis",
+            radios: fromMsg.length ? fromMsg : needed,
+            fromFailure: true,
+        };
+    } else if (/neither web bluetooth nor web serial|not supported by this browser/i.test(msg) || !st.secure) {
         const missing = needed.filter((r) => {
             if (r === "ble") return !st.hasBle;
             if (r === "classic") return !st.hasSerial;
@@ -310,9 +341,29 @@ function describeApiError(msg: string, option: string | undefined, t: PakTarget 
             return !st.secure;
         });
         if (missing.length || !st.secure)
-            return { reason: st.secure ? "apis" : "insecure", radios: missing };
+            hint = {
+                reason: st.secure ? "apis" : "insecure",
+                radios: missing,
+                fromFailure: true,
+            };
     }
-    return null;
+
+    // TODO: temporary diagnostic for the empty-panel bug — remove once the
+    // culprit is confirmed.
+    console.log(
+        "[api-hint]",
+        JSON.stringify({
+            msg,
+            option: option ?? null,
+            hasTarget: !!t,
+            targetDeviceType: t?.deviceType,
+            transports,
+            needed,
+            hint,
+        })
+    );
+
+    return hint;
 }
 
 /** "last connected 3 hours ago" style label. */
@@ -577,7 +628,8 @@ export default function App() {
         m: PakModuleManifest,
         t: PakTarget,
         option?: string,
-        saved?: SavedDevice
+        saved?: SavedDevice,
+        transportHint?: "bt" | "usb"
     ): Promise<void> => {
         const runId = ++runIdRef.current;
         savedAttemptRef.current = saved ?? null;
@@ -605,13 +657,70 @@ export default function App() {
         });
 
         // Radio grant: saved attempts reconnect without a picker first
-        // (navigator.bluetooth.getDevices), falling back to the normal
-        // in-gesture picker when the device is no longer granted. Targets
-        // with no bluetooth filter (e.g. the dummy module) have nothing to
-        // pick - skip pairing and fall straight through to on_find_connection.
+        // (navigator.bluetooth.getDevices / navigator.usb.getDevices),
+        // falling back to the normal in-gesture picker when the device is
+        // no longer granted. Targets with no matching filter (e.g. the
+        // dummy module) have nothing to pick - skip pairing and fall
+        // straight through to on_find_connection.
+        const usedTransport: "bt" | "usb" =
+            transportHint ?? (saved?.transport === PakTransport.USB ? "usb" : "bt");
         const disc = t.bluetoothFilters ?? [];
         let savedUsed: SavedDevice | undefined;
-        if (!disc.length) {
+        if (usedTransport === "usb") {
+            const uf = t.usbFilter;
+            if (!uf || (uf.vid === undefined && uf.pid === undefined)) {
+                appendLog("[connect] no usb filter - skipping pairing");
+            } else {
+                if (saved) {
+                    try {
+                        const grant = await client.reconnectUsb(saved.deviceId);
+                        if (runIdRef.current !== runId) return;
+                        appendLog(
+                            `[connect] reconnecting saved device (${grant.name || saved.name})`
+                        );
+                        savedUsed = saved;
+                        grantedDeviceRef.current = grant.deviceId;
+                    } catch {
+                        if (runIdRef.current !== runId) return;
+                        appendLog(
+                            "[connect] saved device no longer granted - opening picker"
+                        );
+                    }
+                }
+                if (!savedUsed) {
+                    appendLog("[connect] requesting USB device access...");
+                    try {
+                        const grant = await client.connectUsb({
+                            vid: uf.vid,
+                            pid: uf.pid,
+                        });
+                        if (runIdRef.current !== runId) return;
+                        appendLog(
+                            `[connect] device granted${grant.name ? ` (${grant.name})` : ""}`
+                        );
+                        grantedDeviceRef.current = grant.deviceId;
+                    } catch (e) {
+                        if (runIdRef.current !== runId) return;
+                        const msg = String((e as Error)?.message ?? e);
+                        appendLog(`[connect] ${msg}`);
+                        if (/gesture|user activation/i.test(msg)) {
+                            // Deep link without a gesture: let the user
+                            // click instead (same as the BT picker path).
+                            setConnPhase("picker");
+                        } else if (/cancel|dismiss|choose|no devices/i.test(msg)) {
+                            setConnPhase("failed");
+                        } else {
+                            setConnPhase("failed");
+                            setConnError(msg);
+                            setConnApiHint(
+                                describeApiError(msg, sel.setupOption, target)
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+        } else if (!disc.length) {
             appendLog("[connect] no device filter - skipping pairing");
         } else {
             if (saved) {
@@ -744,7 +853,7 @@ export default function App() {
                   aux: savedUsed.aux ? base64Decode(savedUsed.aux) : null,
               }
             : undefined;
-        const rc = await client.connect(CONNECT_JOB, savedPayload);
+        const rc = await client.connect(CONNECT_JOB, savedPayload, usedTransport);
         if (runIdRef.current !== runId) return;
 
         if (cancelReqRef.current) {
@@ -884,7 +993,13 @@ export default function App() {
         ) {
             autoStartedRef.current = true;
             setConnPhase("loading");
-            void startConnection(m, t, route.sel.setupOption);
+            void startConnection(
+                m,
+                t,
+                route.sel.setupOption,
+                undefined,
+                route.sel.transport === PakTransport.USB ? "usb" : "bt"
+            );
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -898,7 +1013,7 @@ export default function App() {
             return;
         }
         pushRoute({ sel: selNext, screen: "connecting" });
-        void startConnection(m, t, c.option?.name);
+        void startConnection(m, t, c.option?.name, undefined, c.transport === PakTransport.USB ? "usb" : "bt");
     };
 
     const chooseGroup = (company: string, deviceType: string): void => {
@@ -1118,10 +1233,18 @@ export default function App() {
 
     const content = (() => {
         if (step === "modules") {
-            return <div class="app-wrap"><Modules manifests={manifests} /></div>;
+            return (
+                <div class="app-wrap">
+                    <Modules manifests={manifests} />
+                </div>
+            );
         }
         if (step === "about") {
-            return <div class="app-wrap"><About /></div>;
+            return (
+                <div class="app-wrap">
+                    <About />
+                </div>
+            );
         }
         const unsupported =
         !!manifest &&
@@ -1155,10 +1278,8 @@ export default function App() {
             }
             return (
                 <div class="app-wrap">
-                    <h1>{group.company}</h1>
                     <SetupPicker
                         group={group}
-                        onBack={() => goBack({ sel: {} })}
                         onProceed={chooseChoice}
                     />
                     {blocked ? (
@@ -1192,8 +1313,6 @@ export default function App() {
         return (
             <div class="app-wrap">
                 <Connecting
-                    company={company}
-                    deviceType={target.deviceType}
                     phase={connPhase}
                     percent={percent}
                     logs={logs}
@@ -1207,7 +1326,8 @@ export default function App() {
                             manifest,
                             target,
                             sel.setupOption,
-                            savedAttemptRef.current ?? undefined
+                            savedAttemptRef.current ?? undefined,
+                            sel.transport === PakTransport.USB ? "usb" : "bt"
                         )
                     }
                 />
@@ -1232,7 +1352,14 @@ export default function App() {
     }
 
     const st = browserApiStatus();
-    const chromium = /Chrom(e|ium)/.test(navigator.userAgent);
+    const missingRadios: RadioKind[] = [
+        !st.hasBle && "ble",
+        !st.hasSerial && "classic",
+        !st.hasUsb && "usb",
+    ].filter((r): r is RadioKind => !!r);
+    const apiHint: ApiHint | null = missingRadios.length
+        ? { reason: st.secure ? "apis" : "insecure", radios: missingRadios, fromFailure: false }
+        : null;
     return (
         <div class="app-wrap">
             <div class="app-warn">
@@ -1244,6 +1371,7 @@ export default function App() {
 
                 Firefox for example flat out does not support any of these features <a href="https://github.com/mozilla/standards-positions/issues/95#issuecomment-644962468">at all</a>.
             </div>
+            {apiHint && <BrowserSupportPanel hint={apiHint} />}
             {savedList.length ? (
                 <div class="app-saved">
                     <h2>Saved devices</h2>
@@ -1275,7 +1403,6 @@ export default function App() {
                     </div>
                 </div>
             ) : null}
-            <h2>Connect to a device</h2>
             <TargetGrid onSelect={chooseGroup} />
             {blocked ? (
                 <UnsupportedTarget
@@ -1286,6 +1413,28 @@ export default function App() {
             ) : null}
         </div>
     );
+    })();
+
+    /** Shell-level action bar: pinned above the content area, right of the
+     * sidebar. Back semantics per screen: app screens return to the grid,
+     * connecting cancels, the grid exits to the main site. */
+    const bar = (() => {
+        if (step === "modules") return { title: "Modules", onBack: () => goBack({ sel: {} }) };
+        if (step === "about") return { title: "About Fudge", onBack: () => goBack({ sel: {} }) };
+        if (step === "transport") {
+            const group = groupForSel(sel);
+            if (group) return { title: group.company, onBack: () => goBack({ sel: {} }) };
+        }
+        if (step === "connecting" && target) {
+            return {
+                title:
+                    company && target.deviceType
+                        ? `Connecting to a ${company} ${deviceNoun(target.deviceType)}`
+                        : `Connecting to a ${deviceNoun(target.deviceType)}`,
+                onBack: cancelConnect,
+            };
+        }
+        return { title: "Connect to a device", href: base };
     })();
 
     return (
@@ -1306,7 +1455,10 @@ export default function App() {
                     onNavigate={navigateApp}
                 />
             )}
-            <div class="app-content">{content}</div>
+            <div class="app-main">
+                {step === "dashboard" ? null : <ActionBar {...bar} />}
+                <div class="app-content">{content}</div>
+            </div>
         </div>
     );
 }

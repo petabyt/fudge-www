@@ -44,8 +44,11 @@ export function radioForFilter(opts: {
     hasSerial: boolean;
 }): "classic" | "ble" | "none" {
     const ids = opts.serviceUuids.map(normUuid);
+    // Serial is only useful for genuinely classic (SPP) targets — a BLE-only
+    // target can't work over serial, so a missing Web Bluetooth must surface
+    // as an error (the support panel explains how to enable it).
     const looksClassic = !!opts.classic || ids.includes(SPP_UUID);
-    if ((looksClassic || !opts.hasBle) && opts.hasSerial) return "classic";
+    if (looksClassic && opts.hasSerial) return "classic";
     if (opts.hasBle) return "ble";
     return "none";
 }
@@ -356,11 +359,10 @@ export function webDemoRunnable(m: PakModuleManifest): boolean {
 
 /** Transports the web demo can't do: Wi-Fi (hotspot) and local-network/UDP
  * need the Android app (a browser can't join an AP or speak the LAN
- * protocol), and USB has no WebUSB radio wired up. */
+ * protocol). USB runs over WebUSB. */
 export function webDemoTransport(transport: number): boolean {
     return (
         transport !== PakTransport.WIFI_AP &&
-        transport !== PakTransport.USB &&
         transport !== PakTransport.USB_DEVICE_MODE &&
         transport !== PakTransport.HOST_WIFI_AP &&
         transport !== PakTransport.LOCAL_NETWORK_UDP

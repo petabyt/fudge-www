@@ -4,7 +4,6 @@ import { h } from "preact";
 export function About() {
     return (
         <div class="app-about">
-            <h1>About Fudge</h1>
             <p>
                 Fudge connects to cameras, earbuds, and other gadgets right in
                 your browser over Bluetooth, USB, and Wi-Fi.

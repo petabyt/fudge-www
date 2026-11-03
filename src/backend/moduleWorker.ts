@@ -55,6 +55,9 @@ export interface WorkerCommandMessage {
     args?: string[];
     /** connect: previously saved device (aux carries the pairing key). */
     saved?: { uniqueId: string; name?: string; aux?: number[] };
+    /** connect: which radio the wizard granted ("bt" | "usb"). Decides the
+     * on_try_connect_* handler; findConnection stays the fallback. */
+    transport?: "bt" | "usb";
 }
 
 export type MainToWorker = WorkerInitMessage | WorkerCommandMessage;
@@ -162,6 +165,14 @@ async function init(msg: WorkerInitMessage): Promise<void> {
             stopTicks();
             post({ type: "event", name: "disconnected", payload: {} });
         }
+    } else if (msg?.kind === "usb-event") {
+        // USB has no module-side event callbacks; the next transfer fails
+        // and the module reports the error itself. Just end the session.
+        if (connected) {
+            connected = false;
+            stopTicks();
+            post({ type: "event", name: "disconnected", payload: {} });
+        }
     } else if (msg?.type === "command" && mod) {
         drainEvents();
         switch (msg.cmd as WorkerCommandMessage["cmd"]) {
@@ -178,7 +189,10 @@ async function init(msg: WorkerInitMessage): Promise<void> {
                               : null,
                       }
                     : undefined;
-                let rc = mod.tryConnectBluetooth(msg.job, 0, saved);
+                let rc =
+                    msg.transport === "usb"
+                        ? mod.tryConnectUsb(msg.job, saved)
+                        : mod.tryConnectBluetooth(msg.job, 0, saved);
                 if (rc !== 0) rc = mod.findConnection(msg.job);
                 if (rc === 0) {
                     connected = true;

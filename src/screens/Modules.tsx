@@ -6,7 +6,6 @@ import type { PakModuleManifest } from "../backend/manifest";
 export function Modules({ manifests }: { manifests: PakModuleManifest[] }) {
     return (
         <div class="app-modules">
-            <h1>Modules</h1>
             <p class="app-muted">
                 Modules are bundled into the web app as Webassembly or Javascript blobs.
             </p>

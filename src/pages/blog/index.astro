@@ -1,0 +1,40 @@
+---
+import Page from "../../layouts/Page.astro";
+import { getCollection } from "astro:content";
+
+const posts = (await getCollection("blog", ({ data }) => !data.draft)).sort(
+    (a, b) => b.data.date.getTime() - a.data.date.getTime()
+);
+
+function dateFmt(d: Date): string {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+---
+
+<Page frontmatter={{ title: "Blog" }}>
+    {
+        posts.length ? (
+            <ul class="post-list">
+                {posts.map((post) => (
+                    <li class="post-list-item">
+                        <a href={post.data.link ?? `/blog/${post.id}/`}>
+                            <span class="post-list-title">
+                                {post.data.title}
+                                {post.data.link && (
+                                    <span class="post-list-ext" title="External post">↗</span>
+                                )}
+                            </span>
+                            <time datetime={post.data.date.toISOString()}>
+                                {dateFmt(post.data.date)}
+                            </time>
+                            {post.data.description && <p>{post.data.description}</p>}
+                        </a>
+                    </li>
+                ))}
+            </ul>
+        ) : (
+            <p class="post-empty">No posts yet.</p>
+        )
+    }
+</Page>

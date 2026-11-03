@@ -11,11 +11,14 @@ Site config lives in astro.config.ts (must be .ts, not .mjs — Astro 7's rolldo
 TS syntax in .mjs). site = https://fudge.fm, base = /. Deployed on Cloudflare Pages (public/_headers).
 
 Structure:
-- src/pages/: index.astro (home), help.md (markdown via Page.astro), app.astro (libpak module loader
+- src/pages/: index.astro (home), help.md + transparency.md (markdown via Page.astro), app.astro (libpak module loader
   island, client:only="preact" — App touches window during render so it cannot be SSR'd), supported.astro,
-  targets/fujifilm.astro (target page), targets/fujifilm2.astro (PROTOTYPE redesign of the fujifilm
+  404.astro (flat dist/404.html — Cloudflare Pages picks it up), targets/fujifilm.astro (target page),
+  targets/fujifilm2.astro (PROTOTYPE redesign of the fujifilm
   page — not in sitemap.xml, delete when the redesign is promoted)
-- src/layouts/: Base.astro (m.css nav/footer shell; nav is hardcoded here), Page.astro (article wrapper)
+- src/layouts/: Base.astro (m.css nav/footer shell; nav is hardcoded here; `app` prop renders
+  without nav/footer and is the only page carrying the PWA manifest link; `noindex` emits a robots
+  meta), Page.astro (article wrapper)
 - src/components/App.tsx: demo UI (Preact) — viewport-locked app frame
   (body.app-body: 100dvh, overflow hidden, safe-area insets; .app-shell =
   Sidebar + scrolling .app-content) with an app sidebar (src/screens/
@@ -26,7 +29,13 @@ Structure:
   state, not history). Then the connection wizard
   (target grid grouped by company+deviceType, then transport picker with a
   module combobox when several modules share a transport, then optional setup
-  options, connecting, dashboard). Dashboard = responsive widget grid
+  options, connecting, dashboard). Connect failures that trace back to missing
+  browser APIs render a detection-driven support panel (src/backend/apiCheck.ts:
+  runtime capability check + failure-message keywords; a failure message naming
+  an API always wins over the quick check, which can't see a switched-off API) —
+  on the connecting screen and proactively on the target grid; chrome://flag
+  names render as plain code (privileged schemes can't be linked from the web).
+  Dashboard = responsive widget grid
   (EQ/graph cards span the full row, buttons stay intrinsic; dropdowns span 2
   columns and render as vertical segmented lists; booleans are pill switches;
   equalizer = band-count-aware vertical sliders; earbud dashboards stack
@@ -74,12 +83,12 @@ Structure:
     explicit sequential read()/write() driven by private Reader/Writer cursors (cursor.align()
     marks where clang pads; PakBt*/PakGatt* `priv` is skipped — handles are mirrored host-side;
     dropdown index_value -1 = nothing selected — UI renders no active item;
+    PakEqualizer is a NULL-terminated PakBand list (no n_bands since the ABI change);
     libpak's `_pad_pointer` is a zero-length array on wasm32, so removing it changes nothing
     there). PakWidget (32B: title, group enum, disabled, type, union) carries NO name — the name
     rides as a separate argument on pak_rt_set_widget (NULL widget = delete) and
     on_setting_changed; decodeWidget()/writeSettingWidget() take/expect it accordingly.
     Also owns the exported MemIO linear-memory accessor; views are re-created per call because
-    memory.grow() detaches.
     memory.grow() detaches.
   - moduleBridge.ts: wire protocol + transports. One 64 KB SAB per session laid out as
     [readyFlag i32][respSeq u32][status i32][rc i32][payloadLen u32][payload <=16 KB]. Requests ride
@@ -96,6 +105,28 @@ Structure:
     (RFCOMM/SPP byte streams; desktop Chromium only, prior OS pairing required). Events
     (DISCONNECTED / CHAR_READ / CHAR_WRITTEN / CHAR_CHANGED / SERVICES_DISCOVERED) are posted to the
     worker as {kind:"bt-event"} messages; callbacks fire only at worker drain points.
+  - usb.ts: worker side — libusb_* env imports over the bridge ("usb" svc) for modules with a
+    libusb USB transport (ptp2). Real-libusb rc semantics (0 + *transferred / negative
+    LIBUSB_ERROR_*); transfers return rc = transferred bytes on the wire; device/config
+    descriptors struct-packed into wasm memory from a JSON snapshot (layout pinned against
+    libusb.h, pointers 4 B, endpoint 20 B; degraded snapshots degrade to libusb-legal
+    empties). No-bridge = error degradation (no init-time SAB dependency beyond the usual).
+  - usbHost.ts: main side — WebUSB radio mirroring BtHost: connectUsb(usbFilter) in-gesture,
+    reconnectUsb via getDevices() (origin grants persist), serves "usb" ops, disconnect events
+    end the session. Descriptor quirk: Chromium builds parsed objects from raw Get
+    Descriptor(CONFIGURATION) reads and per spec leaves alternateSettings/endpoints EMPTY
+    when those reads fail — observed on Brave 152 (interfaces present, all alts empty) — so
+    the host does the raw reads itself after open+selectConfiguration (standard GET_DESCRIPTOR
+    is spec-whitelisted but requires opened+configured) and parses the chain (parseConfigDescriptor);
+    parsed Chrome objects only bootstrap identity/config values. Transfers map USBTransferStatus
+    (stall -> LIBUSB.PIPE, babble -> OVERFLOW). No transfer timeout/cancel in WebUSB (raced
+    promises return LIBUSB_ERROR_TIMEOUT; OS transfer may linger); no kernel-driver detach;
+    protected interface classes (audio/HID/mass-storage/hub/smart-card/video/AV/wireless) block
+    claimInterface — still image (PTP) is not protected. Failed ops carry the DOMException name
+    back as result data; claim/open failures surface a hint through the runtime debug log
+    ("device busy, claimed by the OS or another program (unmount it?)" for NetworkError/AbortError
+    — the Linux GVFS/MTP mount on phones is the classic cause). Chrome/Chromium only. Frontend routes
+    the shared bridge port by svc ("usb" -> UsbHost, rest -> BtHost).
   - sim.ts: generic dummy SyncOpBackend (plain-literal adapter/device/service/characteristics,
     echoing sockets, no protocol personality) backing the headless CLI.
     - src/tests/: node:test suite built by tsconfig.test.json -> dist-test/ (run: npm test). Covers
@@ -130,13 +161,18 @@ Structure:
   start only after connect (tryConnectBluetooth / findConnection) returns 0.
 - Native module sources live as upstream copies synced from the fantasyfudge
   checkout (`make copy`; the `make env` container mounts them at /libpak,
-  /dummy, /libfurble, /ptp2 — the Makefile is the user's file). They are not
+  /dummy, /libfurble, /ptp2 — the Makefile is maintained here; `make copy`-style module syncs come
+  from Daniel's fantasyfudge checkout and may clobber modules/). They are not
   part of the site build:
   - libpak/: native C source of truth (CMake + Makefile + toolchain/) that
     produces the .wasm modules and the Android app.
   - dummy/: dummymod source — fakes its whole connection, and ships JPEG
     thumbnail assets (dummythumb.h / my_thumbnail.jpg) exercised via
-    on_request_file_thumbnail.
+    on_request_file_thumbnail. The earbuds setup option prototypes the audio
+    dashboard (EQ with Custom-preset gating, persisted band values, anc
+    dropdown at -1) — rebuild with `make dummy`; this prototype is NOT
+    upstream, so `make copy`-style syncs drop it (restore via make dummy +
+    re-adding the earbuds target to modules/dummy.json).
   - libfurble/: furble module (lib/ + glue/) plus the ESP32 PlatformIO
     firmware and web-installer; only glue/ is edited here (see libfurble.md).
   - ptp2/: gphoto2-based PTP module; not copied into this workspace —
@@ -149,8 +185,9 @@ and /supported page. Adding a manifest file automatically extends both.
 
 Headers: dev server sets Cross-Origin-Opener-Policy/Cross-Origin-Embedder-Policy via the
 crossOriginIsolation() middleware plugin — do NOT use vite.server.headers, Astro 7's dev layer ignores
-it. Prod uses public/_headers (note: astro preview does NOT apply _headers, so SAB-dependent paths
-degrade there; use `npm run dev` or real Cloudflare Pages for full BT). Without a SAB all bridge calls
+it. Prod uses public/_headers (astro preview applies its cache rules, but the COOP/COEP pair does not
+come through — so SAB-dependent paths degrade there; the app service worker fixes that once
+registered). Without a SAB all bridge calls
 return PAK_ERR_UNSUPPORTED (single console hint).
 
 Offline/PWA: the pak-pwa integration (pwaBuild in astro.config.ts) emits dist/app-sw.js at build time —
@@ -163,9 +200,9 @@ public/manifest.webmanifest + pwa-icon.svg make /app installable. Registration i
 `/app-sw.js` must stay Cache-Control: no-cache in _headers so updates byte-check each visit.
 
 Module signatures: manifests may carry `signature` — `{ alg: "RS256", key: <b64 SPKI pubkey>,
-value: <b64 sig over the raw .wasm/.js bytes> }` (RSASSA-PKCS1-v1_5 + SHA-256). `tools/sign.sh
-<master-key.pem> [ids...]` (openssl + jq; run from the repo root) signs every module's blob and
-rewrites its manifest — re-run after any blob rebuild. The master key lives on the maintainer's
+value: <b64 sig over the raw .wasm/.js bytes> }` (RSASSA-PKCS1-v1_5 + SHA-256). Daniel signs all
+module blobs with his own tooling (a former tools/sign.sh was removed) after any blob rebuild —
+blobs and signatures are his workflow. The master key lives on the maintainer's
 machine, never in the repo (.gitignore *.pem). Verification is advisory: moduleWorker checks the
 fetched blob against the manifest key before Module.load and reports
 `module signature: ok|missing|invalid` to the debug terminal + console.warn, but never blocks
@@ -181,6 +218,15 @@ Commands:
   worker, the CLI, tests, and Page.astro (referenced only from markdown frontmatter). vite is
   ignore-listed (direct type import in astro.config.ts); virtual:pak-manifests needs
   rules.unresolved=off.
+- make dummy: rebuild the earbuds prototype module (cmake) and install it to modules/. Only works
+  where dummy/ + the container toolchain mount exist.
+- make check: typecheck (web + node) + tests + knip — the pre-finish gauntlet.
+- make smoke: build + serve dist/ via astro preview + headless lightpanda assertions
+  (tools/smoke.mjs): app frame/sidebar, detection-driven support panel (lightpanda has no device
+  radios AND isn't a secure context — no loopback rule — so the HTTPS-advice variant is what
+  renders there), 404 page, marketing frame, app-sw.js. astro preview runs as a background daemon
+  (`astro preview stop` stops it); the smoke script manages that lifecycle itself. LIGHTPANDA env
+  var overrides the binary path (default: PATH, then /root/.local/bin/lightpanda).
 - npm run cli: tsc -p tsconfig.node.json -> dist-cli/ then node dist-cli/cli.js [path/to.wasm]
   [--setup=x] [--all]; single-module mode auto-discovers first sorted *.wasm in modules/, runs
   init() + tryConnectBluetooth(1) (findConnection fallback) + runTest(1); exit 0 only if they
@@ -207,7 +253,10 @@ Bluetooth limitations (web platform):
   bytes LE, dataPrefix/mask apply after it). optionalServices = filter UUIDs ∪ target
   usedGattServiceUuids; optionalManufacturerData = cids from mfgData filters (Chromium gates
   advertisementreceived mfr data on it). classic:true (or SPP 00001101-...) routes to Web Serial with
-  allowedBluetoothServiceClassIds. On Linux the BLE picker always uses acceptAllDevices
+  allowedBluetoothServiceClassIds. radioForFilter routes serial ONLY for
+  genuinely classic (SPP) targets — a BLE-only target with Web Bluetooth
+  unavailable returns "none" (support panel explains it), never a serial
+  fallback. On Linux the BLE picker always uses acceptAllDevices
   (bluetoothd crashes on multi-UUID discovery filters); other platforms use the manifest filters.
 - Advertisements: capture via watchAdvertisements right after requestDevice (8 s timeout, best-effort).
   Linux Chromium/BlueZ: the API resolves but advertisementreceived never fires, and bluetoothd
@@ -236,3 +285,8 @@ defaults to plain wasm32-wasip1 (unshared memory; threads-built blobs can't inst
 runtime), so dummy.wasm and furble.wasm need no per-target overrides — configure with
 -DCMAKE_PROJECT_INCLUDE=toolchain/pakrt.cmake (dummy also -DMAKE_EXECUTABLE=1); output copied to
 modules/. The shipped dummy source also serves a JPEG thumbnail via dummythumb.h/my_thumbnail.jpg.
+
+Environment rule: never access /dev/bus/usb (or any raw USB device node) — it is
+off-limits in this environment even if permissions would allow it. USB testing
+goes through vcam's libusb-1.0 wrapper (native, in-process) or WebUSB in the
+browser only.

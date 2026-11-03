@@ -245,17 +245,17 @@ describe("bleOptionalManufacturerData", () => {
 describe("webDemo gating", () => {
     it("blocks transports the web runtime has no radio for", () => {
         assert.equal(webDemoTransport(PakTransport.BLUETOOTH), true);
-        assert.equal(webDemoTransport(PakTransport.USB), false);
+        assert.equal(webDemoTransport(PakTransport.USB), true); // WebUSB
         assert.equal(webDemoTransport(PakTransport.WIFI_AP), false);
         assert.equal(webDemoTransport(PakTransport.USB_DEVICE_MODE), false);
         assert.equal(webDemoTransport(PakTransport.HOST_WIFI_AP), false);
         assert.equal(webDemoTransport(PakTransport.LOCAL_NETWORK_UDP), false);
     });
 
-    it("blocks USB for real modules but dummymod bypasses everything", () => {
+    it("runs USB for real modules now that WebUSB is wired", () => {
         const libfuji = { id: "libfuji", moduleType: "so" } as PakModuleManifest;
         const dummy = { id: "dummy", moduleType: "so" } as PakModuleManifest;
-        assert.equal(webDemoChoice(libfuji, PakTransport.USB), false);
+        assert.equal(webDemoChoice(libfuji, PakTransport.USB), true);
         assert.equal(webDemoChoice(libfuji, PakTransport.BLUETOOTH), true);
         assert.equal(webDemoChoice(dummy, PakTransport.USB), true);
         assert.equal(webDemoChoice(dummy, PakTransport.WIFI_AP), true);

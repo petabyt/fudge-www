@@ -375,6 +375,72 @@ article {
   padding: 2rem 1.25rem;
 }
 
+/* blog: muted date line under the post h1 */
+.post-date {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0 0 1.25rem;
+}
+
+/* blog index: one bordered card per post (same card look as .cards) */
+.post-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.post-list-item {
+  border: 4px solid var(--border);
+  background: var(--surface);
+}
+
+.post-list-item a {
+  display: block;
+  padding: 0.9rem 1.1rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.post-list-item a:hover {
+  background: var(--surface-hover);
+}
+
+.post-list-item a:active {
+  background: var(--surface-active);
+}
+
+.post-list-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  font-weight: 600;
+}
+
+/* ↗ marker on external-link entries */
+.post-list-ext {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.post-list-item time {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.post-list-item p {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.post-empty {
+  color: var(--muted);
+}
+
 button,
 select,
 input:not([type="checkbox"]):not([type="range"]),

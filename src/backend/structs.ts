@@ -28,6 +28,10 @@ export class MemIO {
         return new DataView(this.memory.buffer).getBigUint64(ptr, true);
     }
 
+    setU8(ptr: number, v: number): void {
+        new Uint8Array(this.memory.buffer)[ptr] = v;
+    }
+
     setU16(ptr: number, v: number): void {
         new DataView(this.memory.buffer).setUint16(ptr, v, true);
     }

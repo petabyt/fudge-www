@@ -1,0 +1,22 @@
+---
+import Page from "../../layouts/Page.astro";
+import { getCollection, render } from "astro:content";
+
+export async function getStaticPaths() {
+    // Entries with an external `link` are pointers: no local page exists.
+    const posts = (await getCollection("blog")).filter(
+        (entry) => !entry.data.link
+    );
+    return posts.map((entry) => ({
+        params: { slug: entry.id },
+        props: { entry },
+    }));
+}
+
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+---
+
+<Page frontmatter={{ title: entry.data.title, date: entry.data.date }}>
+    <Content />
+</Page>

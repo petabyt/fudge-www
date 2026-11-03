@@ -6,6 +6,7 @@ import type {
 } from "./moduleWorker.js";
 import { SAB_SIZE } from "./moduleBridge.js";
 import { BtHost, type BtGrant } from "./btHost.js";
+import { UsbHost, type UsbGrant } from "./usbHost.js";
 import { parseBluezDump } from "./advdump.js";
 import {
     radioForFilter,
@@ -23,6 +24,7 @@ export class Frontend {
     private statusListeners = new Set<(status: string, detail?: string) => void>();
     private nextJob = 2; // job 1 is used by the connect flow during load
     private host: BtHost | null = null;
+    private usbHost: UsbHost | null = null;
     /** Worker-side end of the bridge channel; transferred in init(). */
     private workerBridgePort: MessagePort | null = null;
     private bridgeSab: SharedArrayBuffer | null = null;
@@ -55,6 +57,16 @@ export class Frontend {
             client.host = new BtHost(channel.port2, client.bridgeSab, (ev) =>
                 worker.postMessage({ kind: "bt-event", ev })
             );
+            client.usbHost = new UsbHost(channel.port2, client.bridgeSab, (ev) =>
+                worker.postMessage({ kind: "usb-event", ev })
+            );
+            // Route the shared bridge port: "usb" svc to UsbHost, the rest
+            // to BtHost (its constructor set a plain onmessage first).
+            channel.port2.onmessage = (ev: MessageEvent) => {
+                const msg = ev.data;
+                if (msg?.svc === "usb") client.usbHost?.handleRequest(msg);
+                else client.host?.handleMessage(msg);
+            };
         }
 
         const ready = new Promise<void>((resolve, reject) => {
@@ -178,7 +190,8 @@ export class Frontend {
      */
     connect(
         job: number,
-        saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null }
+        saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null },
+        transport: "bt" | "usb" = "bt"
     ): Promise<number> {
         return new Promise((resolve) => {
             const off = this.onEvent((name, payload) => {
@@ -191,6 +204,7 @@ export class Frontend {
                 type: "command",
                 cmd: "connect",
                 job,
+                transport,
                 saved: saved
                     ? {
                           uniqueId: saved.uniqueId,
@@ -201,6 +215,20 @@ export class Frontend {
             };
             this.worker.postMessage(msg);
         });
+    }
+
+    /** User-gesture driven WebUSB grant (picker filtered by usbFilter). */
+    async connectUsb(usbFilter: { vid?: string; pid?: string }): Promise<UsbGrant> {
+        if (!this.usbHost)
+            throw new Error("bridge unavailable (no cross-origin isolation)");
+        return this.usbHost.connectUsb(usbFilter);
+    }
+
+    /** Reconnect a previously granted USB device without a picker. */
+    async reconnectUsb(deviceId: string): Promise<UsbGrant> {
+        if (!this.usbHost)
+            throw new Error("bridge unavailable (no cross-origin isolation)");
+        return this.usbHost.reconnectUsb(deviceId);
     }
 
     switchScreen(oldScreen: number, newScreen: number, job = 0): void {

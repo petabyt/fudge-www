@@ -10,6 +10,7 @@ import {
     writeSettingWidget,
 } from "./structs.js";
 import { btImports } from "./bluetooth.js";
+import { usbImports, type UsbImports } from "./usb.js";
 import { PAK_ERR, type BtEvent, type ModuleBridge } from "./moduleBridge.js";
 
 /** Count printf conversions so varargs are read without touching stack junk. */
@@ -98,6 +99,7 @@ export class Module {
     private allocSize = new Map<number, number>();
     private btDrain: ((events: BtEvent[]) => void) | null = null;
     private btEnv: Record<string, (...a: any[]) => unknown> | null = null;
+    private usb: UsbImports | null = null;
     private stdoutSink: (fd: number, text: string) => void;
 
     static async load(bytes: Uint8Array, opts: ModuleOptions = {}): Promise<Module> {
@@ -316,42 +318,15 @@ export class Module {
         // Temporary libusb_* stubs so modules with the USB transport
         // (ptp2) still instantiate; the real wasm libusb layer will replace
         // them. All transfers/devices error out without a host radio.
-        e.libusb_init = (ctx: number): number => {
-            if (ctx) this.mem.setU32(ctx, 0x1); // fake context handle
-            return 0;
-        };
-        e.libusb_open = (): number => -1;
-        e.libusb_close = (): void => {};
-        e.libusb_claim_interface = (): number => -1;
-        e.libusb_release_interface = (): number => -1;
-        e.libusb_set_auto_detach_kernel_driver = (): number => -1;
-        e.libusb_set_interface_alt_setting = (): number => -1;
-        e.libusb_clear_halt = (): number => -1;
-        e.libusb_bulk_transfer = (
-            _dev: number,
-            _ep: number,
-            _data: number,
-            _len: number,
-            transferred: number
-        ): number => {
-            if (transferred) this.mem.setU32(transferred, 0);
-            return -1;
-        };
-        e.libusb_interrupt_transfer = (
-            _dev: number,
-            _ep: number,
-            _data: number,
-            _len: number,
-            transferred: number
-        ): number => {
-            if (transferred) this.mem.setU32(transferred, 0);
-            return -1;
-        };
-        e.libusb_control_transfer = (): number => -1;
-        e.libusb_get_device_descriptor = (): number => -1;
-        e.libusb_get_config_descriptor = (): number => -1;
-        e.libusb_free_config_descriptor = (): void => {};
-        e.libusb_get_max_packet_size = (): number => -5; // LIBUSB_ERROR_NOT_FOUND
+        const usb = usbImports({
+            mem: this.mem,
+            alloc: (size, align) => this.alloc(size, align),
+            free: (p) => this.free(p),
+            bridge: () => this.opts.bridge ?? null,
+            log: (text) => this.emit("log", { source: "debug", text }),
+        });
+        Object.assign(e, usb.imports);
+        this.usb = usb;
 
         const bt = btImports({
             mem: this.mem,
@@ -680,6 +655,47 @@ export class Module {
 
     runTest(job = 0): number {
         return this.callFn("on_run_test", this.modPtr, job);
+    }
+
+    /** USB transport: the main thread granted a device (UsbHost), the
+     * worker mirrors it as a libusb_device*. Same NO_CONNECTION contract
+     * as tryConnectBluetooth so findConnection stays the fallback. */
+    tryConnectUsb(
+        job = 1,
+        saved?: { uniqueId: string; name?: string; aux?: Uint8Array | null }
+    ): number {
+        if (!this.hasCallback("on_try_connect_usb")) return PAK_ERR.NO_CONNECTION;
+        if (!this.usb) return PAK_ERR.UNSUPPORTED;
+        const dev = this.usb.grantedDev();
+        if (!dev) return PAK_ERR.NO_CONNECTION;
+        const savedPtr = saved ? this.buildSavedPtr(saved) : 0;
+        try {
+            return this.callFn("on_try_connect_usb", this.modPtr, dev, savedPtr, job);
+        } finally {
+            if (savedPtr) this.free(savedPtr);
+        }
+    }
+
+    /** PakSavedConnection from plain strings (USB has no device struct to
+     * read identities from; the grant snapshot already carried them). */
+    private buildSavedPtr(saved: {
+        uniqueId: string;
+        name?: string;
+        aux?: Uint8Array | null;
+    }): number {
+        const uniqueId = this.allocString(saved.uniqueId || "unknown");
+        const name = this.allocString(saved.name || "device");
+        const aux = saved.aux;
+        const auxPtr = aux?.length ? this.alloc(aux.length, 1) : 0;
+        if (aux?.length) this.mem.setBytes(auxPtr, aux);
+        const p = this.alloc(PakSavedConnection.size, PakSavedConnection.align);
+        PakSavedConnection.write(this.mem, p, {
+            unique_id: uniqueId,
+            name,
+            aux_data: auxPtr,
+            aux_data_length: aux?.length ?? 0,
+        });
+        return p;
     }
 
     findConnection(job = 0): number {

@@ -37,14 +37,14 @@ describe("radioForFilter", () => {
         );
     });
 
-    it("falls back to serial when BLE is missing", () => {
+    it("does not fall back to serial for a BLE-only target when BLE is missing", () => {
         assert.equal(
             radioForFilter({
                 serviceUuids: ["180f"],
                 hasBle: false,
                 hasSerial: true,
             }),
-            "classic"
+            "none"
         );
     });
 

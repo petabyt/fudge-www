@@ -20,7 +20,6 @@ import {
     type ApiHint,
     type RadioKind,
 } from "../backend/apiCheck";
-import { useCallback, useState } from "preact/hooks";
 
 // ---------------------------------------------------------------------------
 // Target grid: one card per company + device type (modules merged).
@@ -101,11 +100,10 @@ export function TargetGrid({ onSelect }: TargetGridProps) {
 
 interface SetupPickerProps {
     group: TargetGroup;
-    onBack: () => void;
     onProceed: (choice: SetupChoice) => void;
 }
 
-export function SetupPicker({ group, onBack, onProceed }: SetupPickerProps) {
+export function SetupPicker({ group, onProceed }: SetupPickerProps) {
     const choices = groupChoices(group);
     return (
         <>
@@ -130,9 +128,6 @@ export function SetupPicker({ group, onBack, onProceed }: SetupPickerProps) {
                     </div>
                 ))}
             </div>
-            <div class="app-actions">
-                <div class="app-btn" onClick={onBack}>Back</div>
-            </div>
         </>
     );
 }
@@ -142,9 +137,9 @@ export function SetupPicker({ group, onBack, onProceed }: SetupPickerProps) {
 // browser demo - advertise the Android app instead.
 // ---------------------------------------------------------------------------
 
-/** Where index.astro's download section points; the app itself is built from
+/** Google Play testing-track link; the app itself is built from
  * libpak/android. */
-const APP_URL = "https://github.com/petabyt/fantasyfudge";
+const APP_URL = "https://play.google.com/apps/testing/dev.danielc.fujiapp";
 
 interface UnsupportedTargetProps {
     company?: string;
@@ -201,37 +196,14 @@ const RADIO_LABELS: Record<RadioKind, string> = {
 };
 
 function CopyFlag({ flag }: { flag: string }) {
-    const [copied, setCopied] = useState(false);
-    const copy = useCallback(() => {
-        void navigator.clipboard?.writeText(flag).then(
-            () => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-            },
-            () => undefined
-        );
-    }, [flag]);
-    return (
-        <span class="app-flag-hint">
-            <code>{flag}</code>
-            <span
-                class="app-flag-copy"
-                role="button"
-                title={`Copy ${flag}`}
-                onClick={copy}
-            >
-                {copied ? "copied" : "copy"}
-            </span>
-        </span>
-    );
+    return <code>{flag}</code>;
 }
 
-/** Shown when a connect failure traces back to missing browser APIs:
- * what's missing, and how to enable it (Chromium flags, HTTPS). */
+/** Tell the user which device APIs are missing and how to turn them on.
+ * Shown on the Devices screen when the quick check finds something missing,
+ * and after a connect failure that points at the browser. */
 export function BrowserSupportPanel({ hint }: { hint: ApiHint }) {
     const st = browserApiStatus();
-    const chromium =
-        /Chrom(e|ium)/.test(navigator.userAgent) && !/Firefox|FxiOS/.test(navigator.userAgent);
     return (
         <div class="app-warn app-support">
             {hint.reason === "insecure" ? (
@@ -249,28 +221,32 @@ export function BrowserSupportPanel({ hint }: { hint: ApiHint }) {
                             <b>HTTPS or localhost</b> and try again.
                         </p>
                     )}
-                    {hint.radios.map((r) => {
-                        const available = st[
-                            r === "ble" ? "hasBle" : r === "classic" ? "hasSerial" : "hasUsb"
-                        ];
-                        return (
-                            <p key={r}>
-                                <b>{RADIO_LABELS[r]}</b> is not available.{" "}
-                                {available ? (
-                                    "It exists but the connect was refused."
-                                ) : chromium ? (
-                                    <>
-                                        Enable the flag{" "}
-                                        <CopyFlag flag={API_FLAG_HINTS[r === "usb" ? "hasUsb" : r]} />{" "}
-                                        in <code>chrome://flags</code> and
-                                        restart the browser.
-                                    </>
-                                ) : (
-                                    "Your browser may not support this API — Chromium-based browsers do."
-                                )}
-                            </p>
-                        );
-                    })}
+                    {hint.reason === "apis" &&
+                        hint.radios.map((r) => {
+                            // A failure message naming the API always shows
+                            // its row — the quick check can only see whether
+                            // the API exists, not whether it's switched off.
+                            // Otherwise: re-check at render time, the user
+                            // may have flipped the flag without a reload.
+                            const available = st[
+                                r === "ble" ? "hasBle" : r === "classic" ? "hasSerial" : "hasUsb"
+                            ];
+                            if (available && !hint.fromFailure) return null;
+                            const flag = API_FLAG_HINTS[r];
+                            return (
+                                <p key={r}>
+                                    <b>{RADIO_LABELS[r]}</b> is not available in
+                                    this browser.
+                                    {flag && (
+                                        <>
+                                            {" "}To enable it, look for the
+                                            flag in your browser's flags page
+                                            and restart: <CopyFlag flag={flag} />
+                                        </>
+                                    )}
+                                </p>
+                            );
+                        })}
                 </>
             )}
             <p class="app-support-recheck">
@@ -293,8 +269,6 @@ export type ConnPhase =
     | "failed";
 
 interface ConnectingProps {
-    company?: string;
-    deviceType?: string;
     phase: ConnPhase;
     percent: number | null;
     logs: string[];
@@ -308,8 +282,6 @@ interface ConnectingProps {
 }
 
 export function Connecting({
-    company,
-    deviceType,
     phase,
     percent,
     logs,
@@ -324,14 +296,8 @@ export function Connecting({
         logBoxRef.current?.scrollTo(0, logBoxRef.current.scrollHeight);
     }, [logs]);
 
-    const headline =
-        company && deviceType
-            ? `Connecting to a ${company} ${deviceNoun(deviceType)}`
-            : `Connecting to a ${deviceNoun(deviceType)}`;
-
     return (
         <>
-            <h2>{headline}</h2>
             {phase === "failed" && apiHint ? (
                 <BrowserSupportPanel hint={apiHint} />
             ) : phase === "failed" && error ? (
