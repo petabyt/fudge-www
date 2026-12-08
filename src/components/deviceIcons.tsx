@@ -1,163 +1,103 @@
 import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import bluetooth from "@material-symbols/svg-400/sharp/bluetooth.svg?raw";
+import camera from "@material-symbols/svg-400/sharp/camera.svg?raw";
+import cameraVideo from "@material-symbols/svg-400/sharp/camera_video.svg?raw";
+import carRepair from "@material-symbols/svg-400/sharp/car_repair.svg?raw";
+import chair from "@material-symbols/svg-400/sharp/chair.svg?raw";
+import deleteIcon from "@material-symbols/svg-400/sharp/delete.svg?raw";
+import desk from "@material-symbols/svg-400/sharp/desk.svg?raw";
+import devicesOther from "@material-symbols/svg-400/sharp/devices_other.svg?raw";
+import directionsCar from "@material-symbols/svg-400/sharp/directions_car.svg?raw";
+import dirtyLens from "@material-symbols/svg-400/sharp/dirty_lens.svg?raw";
+import doorbell from "@material-symbols/svg-400/sharp/doorbell.svg?raw";
+import drone from "@material-symbols/svg-400/sharp/drone.svg?raw";
+import earbuds from "@material-symbols/svg-400/sharp/earbuds.svg?raw";
+import eyeglasses from "@material-symbols/svg-400/sharp/eyeglasses.svg?raw";
+import fitnessCenter from "@material-symbols/svg-400/sharp/fitness_center.svg?raw";
+import gamepad from "@material-symbols/svg-400/sharp/gamepad.svg?raw";
+import graphicEq from "@material-symbols/svg-400/sharp/graphic_eq.svg?raw";
+import headphones from "@material-symbols/svg-400/sharp/headphones.svg?raw";
+import home from "@material-symbols/svg-400/sharp/home.svg?raw";
+import monitorHeart from "@material-symbols/svg-400/sharp/monitor_heart.svg?raw";
+import navigation from "@material-symbols/svg-400/sharp/navigation.svg?raw";
+import pedalBike from "@material-symbols/svg-400/sharp/pedal_bike.svg?raw";
+import photoCamera from "@material-symbols/svg-400/sharp/photo_camera.svg?raw";
+import print from "@material-symbols/svg-400/sharp/print.svg?raw";
+import publicIcon from "@material-symbols/svg-400/sharp/public.svg?raw";
+import scooter from "@material-symbols/svg-400/sharp/scooter.svg?raw";
+import sdCard from "@material-symbols/svg-400/sharp/sd_card.svg?raw";
+import settingsRemote from "@material-symbols/svg-400/sharp/settings_remote.svg?raw";
+import speakerGroup from "@material-symbols/svg-400/sharp/speaker_group.svg?raw";
+import toolsPowerDrill from "@material-symbols/svg-400/sharp/tools_power_drill.svg?raw";
+import tv from "@material-symbols/svg-400/sharp/tv.svg?raw";
+import twoWheeler from "@material-symbols/svg-400/sharp/two_wheeler.svg?raw";
+import usb from "@material-symbols/svg-400/sharp/usb.svg?raw";
+import videocam from "@material-symbols/svg-400/sharp/videocam.svg?raw";
+import watch from "@material-symbols/svg-400/sharp/watch.svg?raw";
+import wifi from "@material-symbols/svg-400/sharp/wifi.svg?raw";
+import wifiTethering from "@material-symbols/svg-400/sharp/wifi_tethering.svg?raw";
 import { PakTransport } from "../backend/libpak.js";
 
-/** Device-type icons, loaded lazily: only the SVGs actually rendered are
- * fetched (one tiny chunk each via import.meta.glob), so the demo bundle does
- * not carry all ~30 Material Symbols. Mapping mirrors PAK_DEVICE_* from
- * libpak/include/runtime.h. */
-
-const FILE_BY_TYPE: Record<string, string> = {
-    "professional-camera": "photo_camera",
-    "action-camera": "videocam",
-    dashcam: "camera_video",
-    "generic-camera": "camera",
-    lens: "dirty_lens",
-    "wifi-sd-card": "sd_card",
-    doorbell: "doorbell",
-    "generic-home-device": "home",
-    desk: "desk",
-    "generic-furniture": "chair",
-    "3d-printer": "print",
-    headphones: "headphones",
-    earbuds: "earbuds",
-    speakers: "speaker_group",
-    "generic-audio": "graphic_eq",
-    "smart-glasses": "eyeglasses",
-    "smart-tv": "tv",
-    smartwatch: "watch",
-    "generic-medical-wearable": "monitor_heart",
-    "generic-exercise-machine": "fitness_center",
-    "power-tool": "tools_power_drill",
-    "game-controller": "gamepad",
-    drone: "drone",
-    "generic-remote-control": "settings_remote",
-    scooter: "scooter",
-    bicycle: "pedal_bike",
-    "generic-rideable": "two_wheeler",
-    "automotive-infotainment": "navigation",
-    "automotive-diagnostic": "car_repair",
-    "generic-automotive": "directions_car",
+/** Device types mirror PAK_DEVICE_* from libpak/include/runtime.h. */
+const DEVICE_ICONS: Record<string, string> = {
+    "professional-camera": photoCamera,
+    "action-camera": videocam,
+    dashcam: cameraVideo,
+    "generic-camera": camera,
+    lens: dirtyLens,
+    "wifi-sd-card": sdCard,
+    doorbell,
+    "generic-home-device": home,
+    desk,
+    "generic-furniture": chair,
+    "3d-printer": print,
+    headphones,
+    earbuds,
+    speakers: speakerGroup,
+    "generic-audio": graphicEq,
+    "smart-glasses": eyeglasses,
+    "smart-tv": tv,
+    smartwatch: watch,
+    "generic-medical-wearable": monitorHeart,
+    "generic-exercise-machine": fitnessCenter,
+    "power-tool": toolsPowerDrill,
+    "game-controller": gamepad,
+    drone,
+    "generic-remote-control": settingsRemote,
+    scooter,
+    bicycle: pedalBike,
+    "generic-rideable": twoWheeler,
+    "automotive-infotainment": navigation,
+    "automotive-diagnostic": carRepair,
+    "generic-automotive": directionsCar,
 };
 
-const FALLBACK_FILE = "devices_other";
-
-/** Connection transports (PakTransport from libpak/include/runtime.h). */
-const TRANSPORT_FILE: Record<number, string> = {
-    [PakTransport.BLUETOOTH]: "bluetooth",
-    [PakTransport.USB]: "usb",
-    [PakTransport.USB_DEVICE_MODE]: "usb",
-    [PakTransport.WIFI_AP]: "wifi",
-    [PakTransport.HOST_WIFI_AP]: "wifi_tethering",
-    [PakTransport.LOCAL_NETWORK_UDP]: "public",
-    [PakTransport.INTERNET]: "public",
+const TRANSPORT_ICONS: Record<number, string> = {
+    [PakTransport.BLUETOOTH]: bluetooth,
+    [PakTransport.USB]: usb,
+    [PakTransport.USB_DEVICE_MODE]: usb,
+    [PakTransport.WIFI_AP]: wifi,
+    [PakTransport.HOST_WIFI_AP]: wifiTethering,
+    [PakTransport.LOCAL_NETWORK_UDP]: publicIcon,
+    [PakTransport.INTERNET]: publicIcon,
 };
 
-// Lazy-load only the mapped icons - the package contains thousands of
-// symbols, so neither an unrestricted wildcard nor a computed pattern works
-// here (Vite needs a static pattern; this brace list must stay in sync with
-// FILE_BY_TYPE and TRANSPORT_FILE above).
-const loaders = import.meta.glob<string>(
-    "/node_modules/@material-symbols/svg-400/sharp/{bluetooth,camera,camera_video,car_repair,chair,delete,desk,devices_other,directions_car,dirty_lens,doorbell,drone,earbud_case,earbuds,eyeglasses,fitness_center,gamepad,graphic_eq,headphones,home,monitor_heart,navigation,pedal_bike,photo_camera,print,public,scooter,sd_card,settings_remote,speaker_group,tools_power_drill,tv,two_wheeler,usb,videocam,watch,wifi,wifi_tethering}.svg",
-    { query: "?raw", import: "default" }
-) as Record<string, () => Promise<string>>;
-
-// Key the loaders by file stem so we don't depend on how Vite shapes paths.
-const byFile = new Map<string, () => Promise<string>>();
-for (const [path, load] of Object.entries(loaders)) {
-    byFile.set(
-        path.replace(/^.*\//, "").replace(/\.svg$/, ""),
-        load
-    );
+export function deviceIcon(deviceType?: string): string {
+    return (deviceType && DEVICE_ICONS[deviceType]) || devicesOther;
 }
 
-const cache = new Map<string, Promise<string>>();
-
-function loadByFile(file: string): Promise<string> {
-    let p = cache.get(file);
-    if (!p) {
-        p = (byFile.get(file) ?? (() => Promise.resolve("")))();
-        cache.set(file, p);
-    }
-    return p;
+function Icon({ svg, class: cls }: { svg: string; class?: string }) {
+    return <span class={cls} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
-/** Fetch the raw SVG markup for a device type (cached per icon file). */
-export function loadDeviceIcon(deviceType: string | undefined): Promise<string> {
-    const file = (deviceType && FILE_BY_TYPE[deviceType]) || FALLBACK_FILE;
-    return loadByFile(file);
+export function DeviceIcon({ deviceType, class: cls }: { deviceType?: string; class?: string }) {
+    return <Icon svg={deviceIcon(deviceType)} class={cls} />;
 }
 
-/** Fetch the raw SVG markup for a connection transport. */
-export function loadTransportIcon(transport: number): Promise<string> {
-    return loadByFile(TRANSPORT_FILE[transport] ?? FALLBACK_FILE);
+export function TransportIcon({ transport, class: cls }: { transport: number; class?: string }) {
+    return <Icon svg={TRANSPORT_ICONS[transport] ?? devicesOther} class={cls} />;
 }
 
-/** Fetch a symbol by its exact file stem (e.g. "earbud_case") — for glyphs
- * that don't map to a device type or transport. */
-export function loadNamedIcon(file: string): Promise<string> {
-    return loadByFile(file);
-}
-
-/** Async icon span; fetches just this SVG chunk on demand. */
-function AsyncSvgIcon({
-    load,
-    dep,
-    class: cls,
-}: {
-    load: () => Promise<string>;
-    dep: string | number;
-    class?: string;
-}) {
-    const [svg, setSvg] = useState("");
-    useEffect(() => {
-        let alive = true;
-        setSvg("");
-        void load().then((s) => {
-            if (alive) setSvg(s);
-        });
-        return () => {
-            alive = false;
-        };
-    }, [dep]);
-    return <span class={cls} dangerouslySetInnerHTML={{ __html: svg }} />;
-}
-
-/** Async device icon; fetches just this type's SVG chunk on demand. */
-export function DeviceIcon({
-    deviceType,
-    class: cls,
-}: {
-    deviceType?: string;
-    class?: string;
-}) {
-    return (
-        <AsyncSvgIcon
-            load={() => loadDeviceIcon(deviceType)}
-            dep={deviceType ?? ""}
-            class={cls}
-        />
-    );
-}
-
-/** Async transport icon (Bluetooth / USB / WiFi / ...). */
-export function TransportIcon({
-    transport,
-    class: cls,
-}: {
-    transport: number;
-    class?: string;
-}) {
-    return (
-        <AsyncSvgIcon
-            load={() => loadTransportIcon(transport)}
-            dep={transport}
-            class={cls}
-        />
-    );
-}
-
-/** Material "delete" glyph, for forget/remove actions. */
 export function DeleteIcon({ class: cls }: { class?: string }) {
-    return <AsyncSvgIcon load={() => loadByFile("delete")} dep="delete" class={cls} />;
+    return <Icon svg={deleteIcon} class={cls} />;
 }

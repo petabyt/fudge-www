@@ -2,10 +2,14 @@ node_modules/
 dist/
 dist-cli/
 .astro/
-libpak/
 nothing-buds/
 modules/
 dist-test/
 libfurble/
 dummy/
 *.pem
+.wrangler
+backend
+old
+vendor-apps-study
+modules

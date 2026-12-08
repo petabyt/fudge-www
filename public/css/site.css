@@ -76,12 +76,19 @@ a {
 }
 
 nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
   min-height: var(--nav-h);
   background: var(--nav-bg);
-  border-bottom: 4px solid var(--border-strong);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.nav-inner {
+  max-width: 70.5rem;
+  margin: 0 auto;
+  padding: .4rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
 nav .brand {
@@ -93,68 +100,73 @@ nav .brand {
 nav a {
   display: flex;
   align-items: center;
+  min-height: 1.75rem;
   gap: 0.55rem;
   color: var(--text);
   text-decoration: none;
-  padding: 0 0.9rem;
+  padding: .6rem .85rem;
+  line-height: 1.2;
 }
 
 nav a svg,
 .nav-toggle svg {
-  width: 24px;
-  height: 24px;
+  width: 1.1em;
+  height: 1.1em;
   fill: currentColor;
 }
 
-nav a:hover,
-.nav-toggle:hover {
-  background: var(--nav-hover);
-  color: #fff;
+nav .nav-icon svg[stroke] {
+  fill: none;
 }
 
-.nav-check {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+nav .nav-links a:hover {
+  background: #263b58;
+  color: #a7cdff;
 }
 
-.nav-toggle {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  width: var(--nav-h);
-  min-height: var(--nav-h);
-  border-left: 4px solid var(--border-strong);
-  cursor: pointer;
-  color: var(--text);
+nav .nav-links .nav-demo {
+  background: #d6a93f;
+  color: #17130a;
+  font-size: .85rem;
+  white-space: nowrap;
+}
+
+nav .nav-links .nav-demo:hover {
+  background: #e5bc5c;
+  color: #17130a;
+}
+
+nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .nav-links {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: .25rem;
 }
 
-@media (max-width: 800px) {
-  .nav-toggle {
-    display: flex;
+@media (prefers-color-scheme: light) {
+  nav .nav-links a:hover {
+    background: #d3e4f8;
+    color: #205da5;
+  }
+}
+
+@media (max-width: 38rem) {
+  .nav-inner {
+    flex-wrap: wrap;
+    gap: .1rem 1rem;
+    padding: .35rem 1rem;
   }
 
   .nav-links {
-    display: none;
-    flex-basis: 100%;
-    flex-direction: column;
-    border-top: 4px solid var(--border-strong);
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
   }
 
-  .nav-check:checked ~ .nav-links {
-    display: flex;
-  }
-
-  .nav-links a {
-    min-height: var(--nav-h);
-  }
 }
 
 .hero {
@@ -217,7 +229,6 @@ nav a:hover,
 
 .download {
   padding: 4.5rem 1.25rem;
-  border-top: 4px solid var(--border-strong);
   text-align: center;
   background: var(--bg-deep);
 }
@@ -268,7 +279,6 @@ nav a:hover,
   margin: 0;
   padding: 0.25rem 0.9rem 0.9rem;
   background: var(--surface);
-  border: 4px solid var(--border);
 }
 
 .cards h3 {
@@ -300,26 +310,14 @@ nav a:hover,
   margin: 0;
 }
 
-.cards aside:nth-child(1) {
-  border-top-color: var(--green);
-}
-
 .cards aside:nth-child(1) h3,
 .cards aside:nth-child(1) .card-icon {
   color: var(--green-fg);
 }
 
-.cards aside:nth-child(2) {
-  border-top-color: var(--accent);
-}
-
 .cards aside:nth-child(2) h3,
 .cards aside:nth-child(2) .card-icon {
   color: var(--accent);
-}
-
-.cards aside:nth-child(3) {
-  border-top-color: var(--gold);
 }
 
 .cards aside:nth-child(3) h3,
@@ -329,12 +327,6 @@ nav a:hover,
 
 .feature {
   padding: 2.5rem 1.25rem;
-  border-top: 4px solid var(--border-strong);
-}
-
-/* optional full-width closing rule (e.g. before an article column) */
-.feature.rule-bottom {
-  border-bottom: 4px solid var(--border-strong);
 }
 
 .feature .wrap {
@@ -382,7 +374,7 @@ article {
   margin: 0 0 1.25rem;
 }
 
-/* blog index: one bordered card per post (same card look as .cards) */
+/* blog index cards */
 .post-list {
   list-style: none;
   margin: 0;
@@ -392,7 +384,6 @@ article {
 }
 
 .post-list-item {
-  border: 4px solid var(--border);
   background: var(--surface);
 }
 
@@ -445,7 +436,7 @@ button,
 select,
 input:not([type="checkbox"]):not([type="range"]),
 .btn {
-  border: 4px solid var(--border);
+  border: 2px solid var(--border);
   background: var(--surface);
   color: inherit;
   font: inherit;
@@ -559,6 +550,17 @@ select:active,
   padding: 0.6rem 1.4rem;
 }
 
+.btn.browser-demo-btn {
+  background: #d6a93f;
+  border-color: #d6a93f;
+  color: #17130a;
+}
+
+.btn.browser-demo-btn:hover {
+  background: #e5bc5c;
+  border-color: #e5bc5c;
+}
+
 .device-icon {
   display: inline-flex;
   vertical-align: -0.15em;
@@ -580,7 +582,6 @@ select:active,
 }
 
 .target-box {
-  border: 4px solid var(--border);
   background: var(--surface);
 }
 
@@ -614,7 +615,6 @@ select:active,
 
 .target-info {
   padding: 0.35rem 0.75rem 0.75rem;
-  border-top: 4px solid var(--border-strong);
   font-size: 0.9rem;
 }
 
@@ -627,9 +627,57 @@ select:active,
   padding-left: 1.2rem;
 }
 
+/* Blog and supported devices: the same quiet surfaces as the landing page. */
+body:has(.blog-page, .supported-page) {
+  --page-bg: #141414;
+  --page-surface: #1c1c1c;
+  --page-hover: #292929;
+  background: var(--page-bg);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.blog-page,
+.supported-page {
+  max-width: 52rem;
+  line-height: 1.6;
+}
+
+.blog-page .post-list-item,
+.supported-page .target-box {
+  background: var(--page-surface);
+}
+
+.blog-page .post-list-item a,
+.supported-page .target-box summary {
+  padding: 1rem 1.25rem;
+}
+
+.blog-page .post-list-item a:hover,
+.supported-page .target-box summary:hover,
+.supported-page .target-box[open] summary {
+  background: var(--page-hover);
+}
+
+.supported-page .target-info {
+  padding: .75rem 1.25rem 1rem;
+}
+
+.blog-page :focus-visible,
+.supported-page :focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (prefers-color-scheme: light) {
+  body:has(.blog-page, .supported-page) {
+    --page-bg: #f3f5f7;
+    --page-surface: #e9ecef;
+    --page-hover: #dce2e8;
+  }
+}
+
 .faq {
   padding: 4rem 1.25rem;
-  border-top: 4px solid var(--border-strong);
 }
 
 .faq h2 {
@@ -641,12 +689,7 @@ select:active,
 .faq-list {
   max-width: 46rem;
   margin: 0 auto;
-  border: 4px solid var(--border);
   background: var(--surface);
-}
-
-.faq-item + .faq-item {
-  border-top: 4px solid var(--border-strong);
 }
 
 .faq-item summary {
@@ -685,7 +728,6 @@ select:active,
 
 .faq-body {
   padding: 0 1.1rem 1.1rem;
-  border-top: 4px solid var(--border-strong);
   color: var(--muted-2);
 }
 
@@ -695,7 +737,6 @@ select:active,
 
 footer {
   padding: 2.5rem 1.25rem 2rem;
-  border-top: 4px solid var(--border-strong);
   text-align: center;
   font-size: 0.9rem;
 }
@@ -757,4 +798,3 @@ footer p {
     columns: 1;
   }
 }
-

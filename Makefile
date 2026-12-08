@@ -1,3 +1,7 @@
+LIGHTPANDA ?= $(shell command -v lightpanda 2>/dev/null || echo /root/.local/bin/lightpanda)
+
+.PHONY: push dev cli clean dummy check smoke
+
 push:
 	npm run build
 	npx wrangler pages deploy ./dist --project-name=fudge-www
@@ -11,23 +15,20 @@ cli:
 clean:
 	rm -rf dist dist-cli dist-test
 
-env:
-	docker run --rm -it \
-	-v "`pwd`:/workspace" \
-	-w /workspace \
-	-v "$$HOME/.config/opencode:/root/.config/opencode" \
-	-v "$$HOME/.local/share/opencode:/root/.local/share/opencode" \
-	-v "$$HOME/Documents/fantasyfudge/libpak:/libpak" \
-	-v "$$HOME/Documents/fantasyfudge/modules/dummy:/dummy" \
-	-v "$$HOME/Documents/fantasyfudge/modules/libfurble:/libfurble" \
-	-v "$$HOME/Documents/fantasyfudge/modules/ptp2:/ptp2" \
-	-v "$$HOME/Documents/vcam:/vcam" \
-	opencode
+# rebuild the earbuds prototype module and install it (needs dummy/ and the
+# container toolchain mount - not available in a fresh clone)
+dummy:
+	cmake --build dummy/build-wasm
+	cp dummy/build-wasm/dummy modules/dummy.wasm
 
-copy:
-	rm -rf libpak
-	cp -r ~/Documents/fantasyfudge/libpak libpak
-	rm -rf libpak/build
-	cp -r ~/Documents/fantasyfudge/modules/nothing-buds nothing-buds
-	cp -r ~/Documents/fantasyfudge/modules/dummy dummy
-	cp -r ~/Documents/fantasyfudge/modules/libfurble libfurble
+# typecheck (web + node), tests, dead-code scan
+check:
+	npm run typecheck
+	npm run typecheck:node
+	npm test
+	npm run lint:knip
+
+# build + serve dist + headless lightpanda assertions (see tools/smoke.mjs)
+smoke:
+	npm run build
+	node tools/smoke.mjs

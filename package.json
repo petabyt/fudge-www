@@ -8,6 +8,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
+    "preview:pages": "wrangler pages dev dist",
     "build:cli": "tsc -p tsconfig.node.json",
     "cli": "npm run build:cli && node dist-cli/cli.js",
     "build:test": "tsc -p tsconfig.test.json",
@@ -18,6 +19,7 @@
   },
   "dependencies": {
     "@material-symbols/svg-400": "^0.47.6",
+    "libpak": "file:libpak/typescript",
     "preact": "^10.4.6",
     "wrangler": "^4.149.0"
   },

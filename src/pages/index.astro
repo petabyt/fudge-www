@@ -13,15 +13,9 @@ const COMING_SOON = true;
 
 <Base
   title={COMING_SOON ? "Fudge - Coming soon" : "Fudge"}
-  description={
-    COMING_SOON
-      ? "Fudge is an open-source gadget-control app, coming soon for Android."
-      : "Fudge is an open-source app that connects to and controls cameras, earbuds, dashcams and more over Bluetooth and WiFi - no vendor apps, no accounts, no cloud. Wireless photo download and remote shutter for Fujifilm cameras."
-  }
-  keywords={
-    COMING_SOON
-      ? undefined
-      : [
+  description={COMING_SOON ? "Fudge is an open-source gadget-control app, coming soon for Android." : "Fudge is an open-source app that connects to and controls cameras, earbuds, dashcams and more over Bluetooth and WiFi - no vendor apps, no accounts, no cloud. Wireless photo download and remote shutter for Fujifilm cameras."}
+  css={["/css/landing.css"]}
+  keywords={COMING_SOON ? undefined : [
     "fujifilm",
     "camera remote",
     "wireless tethering",
@@ -38,10 +32,7 @@ const COMING_SOON = true;
   ogImage={COMING_SOON ? undefined : "/images/pixel9-xt30.jpg"}
   ogImageWidth={COMING_SOON ? undefined : 1852}
   ogImageHeight={COMING_SOON ? undefined : 1333}
-  ldJson={
-    COMING_SOON
-      ? undefined
-      : {
+  ldJson={COMING_SOON ? undefined : {
     "@context": "https://schema.org",
     "@type": "WebApplication",
     name: "Fudge",
@@ -64,28 +55,33 @@ const COMING_SOON = true;
     screenshot: "https://fudge.fm/images/pixel9-xt30.jpg",
   }}
 >
+  <div class:list={["landing", { "landing-coming-soon": COMING_SOON }]}>
   {COMING_SOON ? (
     <section class="hero">
-      <h1>Coming soon</h1>
-      <div class="actions">
-        <a class="btn accent-gold" href="/app/">Browser Demo</a>
+      <div class="landing-hero-inner">
+        <h1>Coming soon</h1>
+        <div class="actions">
+          <a class="btn accent-gold" href="/app/">Browser Demo</a>
+          <a class="btn accent-blue" href="https://github.com/petabyt/fudge">Read more</a>
+        </div>
       </div>
     </section>
-  ) : (
-    <>
-      <section class="hero">
-    <h1>Ditch Big Tech's Dirty Gadget Ecosystem</h1>
-    <p>Connect to and control Cameras, earbuds, headphones, dashcams, and more</p>
-    <div class="actions">
-      <a class="btn accent-blue" href="#download">Download</a>
-      <a class="btn accent-gold" href="/app/">Try it in your browser</a>
+  ) : (<>
+  <section class="hero">
+    <div class="landing-hero-inner">
+      <h1>Ditch Big Tech's Dirty Gadget Ecosystem</h1>
+      <p>Connect to and control Cameras, earbuds, headphones, dashcams, and more</p>
+      <div class="actions">
+        <a class="btn accent-blue" href="#download">Download</a>
+        <a class="btn accent-gold" href="/app/">Try it in your browser</a>
+      </div>
     </div>
   </section>
 
   <section class="feature">
     <div class="wrap">
       <div class="shot">
-        <img src="/images/tablet-phone.png">
+        <img src="/images/tablet-phone.png" alt="" loading="lazy">
       </div>
       <div>
         <h2>Connect, pair, and control your gadgets</h2>
@@ -125,7 +121,7 @@ const COMING_SOON = true;
   <section class="feature flip">
     <div class="wrap">
       <div class="shot">
-        <img src="/images/pixel9-xt30.jpg">
+        <img src="/images/pixel9-xt30.jpg" alt="" loading="lazy">
       </div>
       <div>
         <h2>Download photos with a beautiful interface</h2>
@@ -159,8 +155,8 @@ const COMING_SOON = true;
   <section class="feature">
     <div class="wrap">
       <div class="shots">
-        <img src="/images/Screenshot_20260205-161822.png">
-        <img src="/images/Screenshot_20260514-224918.png">
+        <img src="/images/Screenshot_20260205-161822.png" alt="" loading="lazy">
+        <img src="/images/Screenshot_20260514-224918.png" alt="" loading="lazy">
       </div>
       <div>
         <h2>Support for more devices coming soon</h2>
@@ -168,6 +164,6 @@ const COMING_SOON = true;
       </div>
     </div>
   </section>
-    </>
-  )}
+  </>)}
+  </div>
 </Base>

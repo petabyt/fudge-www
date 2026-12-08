@@ -1,34 +1,14 @@
 import { PakTransport } from "./libpak.js";
+import type {
+    PakBluetoothFilter,
+    PakModuleManifest as RawPakModuleManifest,
+    PakSetupOption,
+    PakTarget,
+} from "libpak/manifest";
 
-export interface PakSetupOption {
-    name: string;
-    title: string;
-    transport: number;
-}
+export type { PakBluetoothFilter, PakSetupOption, PakTarget } from "libpak/manifest";
 
 export const SPP_UUID = "00001101-0000-1000-8000-00805f9b34fb";
-
-export interface PakBluetoothFilter {
-    serviceUuids?: string[];
-    /** Android-style regex; the wizard maps plain "Xxx.*" patterns to a Web
-     * Bluetooth namePrefix filter (no regex support in browsers). */
-    namePattern?: string;
-    /** Raw advertisement bytes + mask - not mapped to Web Bluetooth yet
-     * (requires companyIdentifier semantics / watchAdvertisements). */
-    mfgData?: string;
-    mfgDataMask?: string;
-    /** RFCOMM/SPP classic target — wizard uses Web Serial, not Web Bluetooth.
-     * rfcommUuids are Bluetooth service class UUIDs for requestPort
-     * (same semantics as serviceUuids for classic filters). */
-    rfcommUuids?: string[];
-    classic?: boolean;
-    /** The device must be bonded to the host before the in-browser session:
-     * on platforms where mid-session pairing is unsafe (Linux/Chromium
-     * aborts), the wizard pauses and has the user pair via the OS first.
-     * The wizard cross-references the device's advertised UUIDs against
-     * these filters' serviceUuids to decide. */
-    requiresBond?: boolean;
-}
 
 export function normUuid(u: string): string {
     const s = u.trim().toLowerCase();
@@ -206,48 +186,11 @@ export function mfrEntriesFromAdvertisement(
     return out;
 }
 
-export interface PakTarget {
-    deviceType: string;
-    company?: string;
-    companies?: string[];
-    summary?: string;
-    products?: string[];
-    setupOptions?: PakSetupOption[];
-    bluetoothFilters?: PakBluetoothFilter[];
-    /** GATT services the module uses beyond its discovery filters; unioned
-     * into requestDevice.optionalServices (Chromium SecurityErrors access
-     * to anything outside that allow-list). */
-    usedGattServiceUuids?: string[];
-    /** The module's identity/pairing needs the full advertisement
-     * manufacturer-data blob (e.g. the Fuji pairing token). Platforms
-     * without watchAdvertisements (Linux/BlueZ) open the manual BlueZ
-     * dump dialog once a device is picked. */
-    requiresFullMfgData?: boolean;
-    wifiFilter?: { ssidPattern: string };
-    usbFilter?: { vid?: string; pid?: string };
-}
-
 /** One modules/<id>.json file, plus the `id` derived from its filename. */
-export interface PakModuleManifest {
+export interface PakModuleManifest extends RawPakModuleManifest {
     id: string;
-    name: string;
-    description?: string;
-    author?: string;
-    website?: string;
-    version?: number | string;
-    isDraft?: boolean;
-    moduleType?: string;
-    modulePath?: string;
-    targets?: PakTarget[];
-    /** Singular form used by some manifests; treated as targets[0]. */
-    target?: PakTarget;
-    /** Advisory blob signature (RS256 over the .wasm/.js bytes, pubkey
-     * embedded). Verified log-only at module load — see tools/sign.sh. */
-    signature?: {
-        alg: string;
-        key: string;
-        value: string;
-    };
+    /** Source URL for a temporary, externally loaded manifest. */
+    externalUrl?: string;
 }
 
 /** Targets normalized so callers can index without caring about the form. */
@@ -264,8 +207,8 @@ export function targetCompany(t: PakTarget, m: PakModuleManifest): string {
 export function targetTransports(t: PakTarget): number[] {
     const s = new Set<number>();
     if (t.bluetoothFilters?.length) s.add(PakTransport.BLUETOOTH);
-    if (t.usbFilter) s.add(PakTransport.USB);
-    if (t.wifiFilter) s.add(PakTransport.WIFI_AP);
+    if (t.usbFilter || t.usbFilters?.length) s.add(PakTransport.USB);
+    if (t.wifiFilter || t.wifiFilters?.length) s.add(PakTransport.WIFI_AP);
     for (const o of t.setupOptions ?? []) s.add(o.transport);
     return [...s];
 }
@@ -294,6 +237,7 @@ export interface TargetMember {
 export interface TargetGroup {
     company: string;
     deviceType: string;
+    source?: string;
     members: TargetMember[];
 }
 
@@ -303,10 +247,11 @@ export function groupTargets(ms: PakModuleManifest[]): TargetGroup[] {
     for (const m of ms) {
         for (const [index, target] of manifestTargets(m).entries()) {
             const company = targetCompany(target, m);
-            const key = `${company}\0${target.deviceType}`;
+            const source = m.externalUrl ? m.id : undefined;
+            const key = `${source ?? ""}\0${company}\0${target.deviceType}`;
             let g = map.get(key);
             if (!g) {
-                g = { company, deviceType: target.deviceType, members: [] };
+                g = { company, deviceType: target.deviceType, source, members: [] };
                 map.set(key, g);
             }
             g.members.push({ manifest: m, target, index });
@@ -318,10 +263,11 @@ export function groupTargets(ms: PakModuleManifest[]): TargetGroup[] {
 export function findGroup(
     ms: PakModuleManifest[],
     company: string,
-    deviceType: string
+    deviceType: string,
+    source?: string
 ): TargetGroup | undefined {
     return groupTargets(ms).find(
-        (g) => g.company === company && g.deviceType === deviceType
+        (g) => g.company === company && g.deviceType === deviceType && g.source === source
     );
 }
 

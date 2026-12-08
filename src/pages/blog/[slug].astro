@@ -17,6 +17,6 @@ const { entry } = Astro.props;
 const { Content } = await render(entry);
 ---
 
-<Page frontmatter={{ title: entry.data.title, date: entry.data.date }}>
+<Page frontmatter={{ title: entry.data.title, date: entry.data.date }} pageClass="blog-page">
     <Content />
 </Page>

@@ -220,7 +220,9 @@ export function btImports(h: BtRuntimeHooks): {
         return 0;
     };
 
-    e.pak_bt_device_connect = (_ctx: number, dev: number): number => {
+    // The mailbox bridge waits for Web Bluetooth operations even when a module
+    // requests PAK_NONBLOCK; the browser host has no asynchronous RPC path yet.
+    e.pak_bt_device_connect = (_ctx: number, dev: number, _blocking: number): number => {
         const id = objIdOf(dev);
         if (!id) return PAK_ERR.UNDEFINED;
         return rcOf(call("device.connect", { deviceId: id }));
@@ -232,7 +234,7 @@ export function btImports(h: BtRuntimeHooks): {
         return rcOf(call("device.disconnect", { deviceId: id }));
     };
 
-    e.pak_bt_device_create_bond = (_ctx: number, dev: number): number => {
+    e.pak_bt_device_create_bond = (_ctx: number, dev: number, _blocking: number): number => {
         const id = objIdOf(dev);
         if (!id) return PAK_ERR.UNDEFINED;
         return rcOf(call("device.bond", { deviceId: id }));
@@ -377,7 +379,8 @@ export function btImports(h: BtRuntimeHooks): {
     e.pak_bt_connect_to_service_channel = (
         _ctx: number,
         dev: number,
-        uuidPtr: number
+        uuidPtr: number,
+        _flags: number // Web Serial does not expose RFCOMM security selection.
     ): number => {
         const id = objIdOf(dev);
         if (!id) return 0;

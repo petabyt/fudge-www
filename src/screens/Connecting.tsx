@@ -1,9 +1,8 @@
-// Pre-session screens of the demo wizard: target grid, setup picker,
-// the connecting screen itself, and the unsupported-target dialog.
+// Pre-session device picker, connecting screen, and unsupported-target notice.
 
 import { h } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { manifests } from "../manifests";
+import chevronRight from "@material-symbols/svg-400/sharp/chevron_right.svg?raw";
 import {
     groupChoices,
     groupTargets,
@@ -11,8 +10,10 @@ import {
     webDemoRunnable,
     type SetupChoice,
     type TargetGroup,
+    type PakModuleManifest,
 } from "../backend/manifest";
 import { DeviceIcon, TransportIcon } from "../components/deviceIcons";
+import { PakTransport } from "../backend/libpak.js";
 import { deviceNoun, transportName } from "../components/types";
 import {
     API_FLAG_HINTS,
@@ -22,118 +23,109 @@ import {
 } from "../backend/apiCheck";
 
 // ---------------------------------------------------------------------------
-// Target grid: one card per company + device type (modules merged).
+// Device picker: one group per company + device type (modules merged).
 // ---------------------------------------------------------------------------
 
 interface TargetGridProps {
-    onSelect: (company: string, deviceType: string) => void;
+    manifests: PakModuleManifest[];
+    externalOnly?: boolean;
+    onSelect: (company: string, deviceType: string, source?: string) => void;
+    onProceed: (choice: SetupChoice, group: TargetGroup) => void;
+    selectedGroup?: TargetGroup;
+    blocked?: { company: string; deviceType: string; source?: string } | null;
 }
 
-export function TargetGrid({ onSelect }: TargetGridProps) {
+const transportColors: Record<number, string> = {
+    [PakTransport.BLUETOOTH]: "bluetooth",
+    [PakTransport.USB]: "usb",
+    [PakTransport.USB_DEVICE_MODE]: "usb",
+    [PakTransport.WIFI_AP]: "network",
+    [PakTransport.HOST_WIFI_AP]: "network",
+    [PakTransport.LOCAL_NETWORK_UDP]: "network",
+    [PakTransport.INTERNET]: "internet",
+};
+
+export function TargetGrid({ manifests, externalOnly, onSelect, onProceed, selectedGroup, blocked }: TargetGridProps) {
     const groups = groupTargets(manifests);
+    if (externalOnly) {
+        return (
+            <div class="app-picker app-picker-external">
+                {groups.filter((g) => g.source).map((g) => (
+                    <TargetDetails key={`${g.source}:${g.company}:${g.deviceType}`} group={g} onProceed={onProceed} blocked={blocked} />
+                ))}
+            </div>
+        );
+    }
+    const group = selectedGroup ?? groups[0];
+    if (!group) return null;
     return (
-        <div class="app-cards">
-            {groups.map((g) => {
-                const products = [
-                    ...new Set(
-                        g.members.flatMap((m) => m.target.products ?? [])
-                    ),
-                ];
-                const summary =
-                    g.members.map((m) => m.target.summary).find(Boolean) ??
-                    deviceNoun(g.deviceType);
-                const transports = [
-                    ...new Set(
-                        g.members.flatMap((m) =>
-                            targetTransports(m.target)
-                        )
-                    ),
-                ];
-                const unavailable = g.members.every(
-                    (m) => !webDemoRunnable(m.manifest)
-                );
-                const draft = g.members.some((m) => m.manifest.isDraft);
-                return (
-                    <div
-                        key={`${g.company}:${g.deviceType}`}
-                        class="app-card"
-                        onClick={() => onSelect(g.company, g.deviceType)}
+        <div class="app-picker">
+            <div class="app-picker-list">
+                {groups.map((g) => (
+                    <button
+                        key={`${g.source ?? "builtin"}:${g.company}:${g.deviceType}`}
+                        type="button"
+                        class="app-picker-item"
+                        aria-pressed={g.company === group.company && g.deviceType === group.deviceType && g.source === group.source}
+                        onClick={() => onSelect(g.company, g.deviceType, g.source)}
                     >
-                        <DeviceIcon
-                            deviceType={g.deviceType}
-                            class="app-card-icon"
-                        />
-                        <b>{g.company}</b>
-                        <span>{summary}</span>
-                        {transports.length ? (
-                            <div class="app-card-ticons">
-                                {transports.map((t) => (
-                                    <span key={t} title={transportName(t)}>
-                                        <TransportIcon
-                                            transport={t}
-                                            class="app-card-ticon"
-                                        />
-                                    </span>
-                                ))}
-                            </div>
-                        ) : null}
-                        {products.length ? (
-                            <small class="app-muted">
-                                {products.length} models
-                            </small>
-                        ) : null}
-                        {unavailable ? (
-                            <em class="app-badge draft">unavailable</em>
-                        ) : draft ? (
-                            <em class="app-badge draft">draft</em>
-                        ) : null}
-                    </div>
-                );
-            })}
+                        <DeviceIcon deviceType={g.deviceType} class="app-picker-icon" />
+                        <span><b>{g.company}</b><small>{g.members.map((m) => m.target.summary).find(Boolean) ?? deviceNoun(g.deviceType)}</small></span>
+                    </button>
+                ))}
+            </div>
+            <TargetDetails group={group} onProceed={onProceed} blocked={blocked} />
         </div>
     );
 }
 
-// ---------------------------------------------------------------------------
-// Setup picker: transports and setup options for a merged company group.
-// ---------------------------------------------------------------------------
-
-interface SetupPickerProps {
+function TargetDetails({ group, onProceed, blocked }: {
     group: TargetGroup;
-    onProceed: (choice: SetupChoice) => void;
-}
-
-export function SetupPicker({ group, onProceed }: SetupPickerProps) {
+    onProceed: TargetGridProps["onProceed"];
+    blocked?: TargetGridProps["blocked"];
+}) {
+    const products = [...new Set(group.members.flatMap((m) => m.target.products ?? []))];
+    const summary = group.members.map((m) => m.target.summary).find(Boolean) ?? deviceNoun(group.deviceType);
+    const transports = [...new Set(group.members.flatMap((m) => targetTransports(m.target)))];
+    const unavailable = group.members.every((m) => !webDemoRunnable(m.manifest));
+    const draft = group.members.some((m) => m.manifest.isDraft);
     const choices = groupChoices(group);
     return (
-        <>
-            <p class="app-muted">
-                Choose an option to connect to your {group.company} {deviceNoun(group.deviceType)}.
-            </p>
-            <div class="app-cards setup">
-                {choices.map((c) => (
-                    <div
-                        key={`${c.member.manifest.id}:${c.transport}:${c.option?.name ?? ""}`}
-                        class="app-card"
-                        onClick={() => onProceed(c)}
-                    >
-                        <div class="app-card-title">
-                            <TransportIcon
-                                transport={c.transport}
-                                class="app-card-ticon"
-                            />
-                            <b>{c.option?.title ?? transportName(c.transport)}</b>
-                        </div>
-                        <small class="app-card-mod app-muted">{c.member.manifest.name}</small>
+            <div class="app-picker-detail">
+                <div class="app-picker-detail-layout">
+                <div class="app-picker-info">
+                <DeviceIcon deviceType={group.deviceType} class="app-picker-icon app-picker-icon-large" />
+                <h2>{group.company}</h2>
+                <p>{summary}</p>
+                {group.source && <small class="app-muted">{group.members[0].manifest.externalUrl}</small>}
+                {transports.length ? <div class="app-transport-icons">
+                    {transports.map((t) => <span key={t} title={transportName(t)}><TransportIcon transport={t} class="app-transport-icon" /></span>)}
+                </div> : null}
+                {products.length ? <small class="app-muted">{products.length} models</small> : null}
+                {unavailable && <em class="app-badge draft">unavailable</em>}
+                {draft && <em class="app-badge draft">draft</em>}
+                </div>
+                {choices.length ? <div class="app-picker-options">
+                    {/* Placeholder: Daniel to provide the setup-options heading. */}
+                    <h3>Choose how to connect</h3>
+                    <div class="app-picker-choices">
+                    {choices.map((c) => (
+                        <button type="button" class={`app-picker-choice ${transportColors[c.transport] ?? ""}`} key={`${c.member.manifest.id}:${c.transport}:${c.option?.name ?? ""}`} onClick={() => onProceed(c, group)}>
+                            <TransportIcon transport={c.transport} class="app-transport-icon" />
+                            <span><b>{choices.length === 1 && !c.option ? "Connect" : c.option?.title ?? transportName(c.transport)}</b><small>{c.member.manifest.name}</small></span>
+                            <span class="app-picker-choice-arrow" aria-hidden="true" dangerouslySetInnerHTML={{ __html: chevronRight }} />
+                        </button>
+                    ))}
                     </div>
-                ))}
+                </div> : null}
+                </div>
+                {(unavailable || !choices.length || (blocked?.company === group.company && blocked.deviceType === group.deviceType && blocked.source === group.source)) && <UnsupportedTarget company={group.company} deviceType={group.deviceType} />}
             </div>
-        </>
     );
 }
 
 // ---------------------------------------------------------------------------
-// Unsupported-target dialog: Wi-Fi-only / JS-module targets can't run in the
+// Unsupported-target notice: Wi-Fi-only / JS-module targets can't run in the
 // browser demo - advertise the Android app instead.
 // ---------------------------------------------------------------------------
 
@@ -144,30 +136,18 @@ const APP_URL = "https://play.google.com/apps/testing/dev.danielc.fujiapp";
 interface UnsupportedTargetProps {
     company?: string;
     deviceType?: string;
-    onClose: () => void;
 }
 
 export function UnsupportedTarget({
     company,
     deviceType,
-    onClose,
 }: UnsupportedTargetProps) {
     const noun = deviceNoun(deviceType);
     return (
-        <div class="app-modal-backdrop" onClick={onClose}>
-            <div
-                class="app-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label={`${company ?? "Device"} ${noun} unsupported in web demo`}
-                onClick={(e) => e.stopPropagation()}
-            >
-                <h2>
+        <div class="app-picker-notice" role="status">
+                <h3>
                     Can't connect to a {company ? `${company} ` : ""} {noun} here
-                </h2>
-                <p>
-                    Web browsers aren't able to connect to WiFi devices.
-                </p>
+                </h3>
                 <p>The Fudge app can though:</p>
                 <a href={APP_URL}>
                     <img
@@ -176,10 +156,6 @@ export function UnsupportedTarget({
                         height="56"
                     />
                 </a>
-                <div class="app-actions">
-                    <div class="app-btn" onClick={onClose}>Back</div>
-                </div>
-            </div>
         </div>
     );
 }
@@ -303,15 +279,15 @@ export function Connecting({
             ) : phase === "failed" && error ? (
                 <p class="app-error">Error: {error}</p>
             ) : phase === "picker" ? (
-                <div class="app-picker-note">
+                <div class="app-radio-picker-note">
                     Browser needs a click to open the device picker.{" "}
-                    <div class="app-btn" onClick={onRetry}>Choose device</div>
+                    <button type="button" class="app-btn" onClick={onRetry}>Choose device</button>
                 </div>
             ) : phase === "idle" ? (
                 <p class="app-muted">Ready when you are.</p>
-            ) : (
+            ) : percent !== null && percent > 0 ? (
                 <div
-                    class={`app-progress${percent === null ? " indeterminate" : ""}`}
+                    class="app-progress"
                     role="progressbar"
                     aria-valuenow={percent ?? undefined}
                 >
@@ -320,7 +296,7 @@ export function Connecting({
                         style={{ width: `${percent ?? 0}%` }}
                     />
                 </div>
-            )}
+            ) : null}
             <div class="app-console" ref={logBoxRef}>
                 {logs.map((l, i) => (
                     <div key={i}>{l}</div>
@@ -329,17 +305,18 @@ export function Connecting({
             </div>
             <div class="app-actions">
                 {phase === "failed" ? (
-                    <div class="app-btn" onClick={onRetry}>Try again</div>
+                    <button type="button" class="app-btn" onClick={onRetry}>Try again</button>
                 ) : phase === "idle" ? (
-                    <div class="app-btn" onClick={onRetry}>Connect</div>
+                    <button type="button" class="app-btn" onClick={onRetry}>Connect</button>
                 ) : null}{" "}
-                <div
+                <button
+                    type="button"
                     class="app-btn"
-                    aria-disabled={cancelling ? "true" : undefined}
-                    onClick={cancelling ? undefined : onCancel}
+                    disabled={cancelling}
+                    onClick={onCancel}
                 >
                     {cancelling ? "Cancelling..." : "Cancel"}
-                </div>
+                </button>
             </div>
         </>
     );

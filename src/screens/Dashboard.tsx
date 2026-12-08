@@ -2,11 +2,9 @@ import { h } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useRef, useState } from "preact/hooks";
 import terminalIcon from "@material-symbols/svg-400/sharp/terminal.svg?raw";
-import {
-    DeviceIcon,
-    loadDeviceIcon,
-    loadNamedIcon,
-} from "../components/deviceIcons";
+import earbudCaseIcon from "@material-symbols/svg-400/sharp/earbud_case.svg?raw";
+import earbudIcon from "@material-symbols/svg-400/sharp/earbuds.svg?raw";
+import { DeviceIcon } from "../components/deviceIcons";
 import { batteryAndroidIcon } from "../components/batteryIcons";
 import { DebugTerminal } from "./DebugTerminal";
 import { WidgetGroup, WidgetType } from "../backend/libpak.js";
@@ -60,26 +58,6 @@ function Battery({
             <small>{Math.round(clamped)}%</small>
         </div>
     );
-}
-
-/** Per-slot device glyphs: left/right buds mirrored, case glyph for "main".
- * Only meaningful for earbuds; other devices show bare battery pills. */
-function useBattIcons(deviceType?: string): Record<string, string> {
-    const [icons, setIcons] = useState<Record<string, string>>({});
-    useEffect(() => {
-        if (deviceType !== "earbuds") return;
-        let alive = true;
-        void Promise.all([
-            loadNamedIcon("earbud_case"),
-            loadDeviceIcon("earbuds"),
-        ]).then(([caseIcon, budIcon]) => {
-            if (alive) setIcons({ main: caseIcon, left: budIcon, right: budIcon });
-        });
-        return () => {
-            alive = false;
-        };
-    }, [deviceType]);
-    return icons;
 }
 
 /** Text/number field that stops mirroring remote values while focused. */
@@ -393,7 +371,7 @@ export function WidgetView({
             );
         }
         case WidgetType.Graph:
-            return <GraphView g={w.graph ?? { x_axis_name: "", y_axis_name: "", values: [] }} />;
+            return <GraphView g={w.graph ?? { x_axis_name: "", y_axis_name: "", values: [], add_refresh_button: false }} />;
         case WidgetType.Equalizer:
             return <EqualizerView w={w} onSetting={onSetting} />;
         default:
@@ -419,7 +397,9 @@ export function Dashboard({
         .map((k) => ({ k, v: Number(props.get(k)) }))
         .filter((b) => !Number.isNaN(b.v));
     const dash = widgets.filter((w) => w.group === WidgetGroup.Default);
-    const battIcons = useBattIcons(deviceType);
+    const battIcons: Record<string, string> = deviceType === "earbuds"
+        ? { main: earbudCaseIcon, left: earbudIcon, right: earbudIcon }
+        : {};
     const battLabels: Record<string, string> = {
         main: "case",
         left: "left bud",

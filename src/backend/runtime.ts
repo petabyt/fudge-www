@@ -172,9 +172,12 @@ export class Module {
         e.pak_global_log = (fmt: number, argsPtr: number) => {
             this.emit("log", { source: "global", text: vlog(fmt, argsPtr) });
         };
-        e.pak_error = (fmt: number, argsPtr: number) => {
+        e.pak_error_log = (fmt: number, argsPtr: number) => {
             this.emit("log", { source: "global", text: vlog(fmt, argsPtr) });
         };
+        e.pak_error = e.pak_error_log; // older modules
+        // The worker executes module calls serially regardless of policy.
+        e.pak_rt_set_thread_policy = (): number => 0;
         e.pak_rt_set_session_property = (mod: number, key: number, val: number) => {
             const k = this.mem.cstring(key);
             // NULL value unsets the property
@@ -212,6 +215,21 @@ export class Module {
         e.pak_wifi_unref_adapter = (): number => 0;
         e.pak_wifi_bind_socket_to_adapter = (): number => PAK_ERR.UNSUPPORTED;
         e.pak_rt_add_wifi_connection = (): number => PAK_ERR.UNSUPPORTED;
+        // Instructions are visible in the existing module console; this host
+        // does not yet offer the upstream popup UI.
+        e.pak_rt_add_user_instruction = (_mod: number, message: number): number => {
+            this.emit("log", { source: "debug", text: this.mem.cstring(message) });
+            return 0;
+        };
+        e.pak_get_timestamp = (ptr: number): number => {
+            const now = new Date();
+            const fields = [now.getFullYear(), now.getMonth() + 1, now.getDate(),
+                now.getHours(), now.getMinutes(), now.getSeconds(),
+                Math.floor(now.getMilliseconds() / 10)];
+            fields.forEach((value, i) => this.mem.setU32(ptr + i * 4, value));
+            return 0;
+        };
+        e.pak_get_location = (): number => PAK_ERR.UNSUPPORTED;
         e.pak_rt_set_screen_supported = (mod: number, screen: number, v: number) => {
             this.emit("screen", { screen, supported: !!v });
             return 0;
@@ -230,24 +248,25 @@ export class Module {
             const s = PakStorageInfo.read(this.mem, info);
             this.emit("storage", {
                 name: this.mem.cstring(name),
-                n_files_total: s.n_files_total,
+                n_files_root: s.n_files_root,
                 sorted_by: s.sorted_by,
+                type: s.type,
                 size_bytes: Number(s.size_bytes),
                 used_bytes: Number(s.used_bytes),
-                is_live: s.is_live,
             });
             return 0;
         };
         e.pak_rt_add_folder_info = (
             _mod: number,
-            storage: number,
-            path: number,
+            file: number,
             nItems: number,
             sortedBy: number
         ) => {
+            const h = PakFileHandle.read(this.mem, file);
             this.emit("folder", {
-                storage: this.mem.cstring(storage),
-                path: this.mem.cstring(path),
+                index: h.index_in_view,
+                storage: h.storage_name ? this.mem.cstring(h.storage_name) : "",
+                path: h.path ? this.mem.cstring(h.path) : "",
                 n_items: nItems,
                 sorted_by: sortedBy,
             });
@@ -278,6 +297,7 @@ export class Module {
                 image_width: md?.image_width ?? 0,
                 image_height: md?.image_height ?? 0,
                 orientation: md?.orientation ?? 0,
+                created_date: md?.created_date ? this.mem.cstring(md.created_date) : "",
             });
             return 0;
         };
@@ -741,7 +761,7 @@ export class Module {
 
     /**
      * Materializes a PakWidget for a user edit in scratch memory and invokes
-     * on_setting_changed. Scratch (including string payloads) is freed after
+     * on_widget_updated. Scratch (including string payloads) is freed after
      * the callback returns.
      */
     setWidgetValue(
@@ -765,12 +785,12 @@ export class Module {
             blocks.push(p);
             return p;
         };
-        const p = this.alloc(32, 4); // sizeof(PakWidget)
+        const p = this.alloc(36, 4); // sizeof(PakWidget)
         writeSettingWidget(this.mem, p, v, allocStr, alloc);
         const namePtr = allocStr(v.name);
         try {
-            // on_setting_changed(mod, job, name, setting)
-            return this.callFn("on_setting_changed", this.modPtr, job, namePtr, p);
+            // on_widget_updated(mod, job, name, setting)
+            return this.callFn("on_widget_updated", this.modPtr, job, namePtr, p);
         } finally {
             this.free(p);
             for (const b of blocks) this.free(b);
@@ -809,7 +829,7 @@ export interface ModuleEvents {
     widget: ReturnType<typeof decodeWidget> | { name: string; deleted: true };
     storage: { name: string } & Record<string, unknown>;
     /** pak_rt_add_folder_info: folder declared with its item count */
-    folder: { storage: string; path: string; n_items: number; sorted_by: number };
+    folder: { index: number; storage: string; path: string; n_items: number; sorted_by: number };
     tickInterval: { us: number };
     progress: { job: number; percent: number };
     fileMetadata: { index: number; storage: string; path: string } & Record<string, unknown>;

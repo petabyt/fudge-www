@@ -1,0 +1,3 @@
+[submodule "libpak"]
+	path = libpak
+	url = https://github.com/petabyt/libpak.git

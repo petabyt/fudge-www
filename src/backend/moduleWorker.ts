@@ -2,10 +2,12 @@
 import { Module } from "./runtime.js";
 import { mailboxBridge, BT_EVENT, type BtEvent } from "./moduleBridge.js";
 import { verifyModuleSignature, type ModuleSignature } from "./signature.js";
+import { fetchWasm } from "./wasmFetch.js";
 
 export interface WorkerInitMessage {
     type: "init";
     wasmUrl: string;
+    wasmFallbackUrl?: string;
     setupOption?: string;
     /** Advisory blob signature from the manifest (log-only, never blocks). */
     signature?: ModuleSignature;
@@ -103,7 +105,7 @@ function scheduleTick(): void {
 async function init(msg: WorkerInitMessage): Promise<void> {
     try {
         post({ type: "status", status: "loading" });
-        const bytes = new Uint8Array(await (await fetch(msg.wasmUrl)).arrayBuffer());
+        const { bytes, url } = await fetchWasm(msg.wasmUrl, msg.wasmFallbackUrl);
         // Signature is advisory: report the verdict and move on (log-only).
         const verdict = await verifyModuleSignature(bytes, msg.signature);
         post({
@@ -112,7 +114,7 @@ async function init(msg: WorkerInitMessage): Promise<void> {
             payload: { source: "app", text: `module signature: ${verdict}` },
         });
         if (verdict !== "ok") {
-            console.warn(`module signature verification: ${verdict} (${msg.wasmUrl})`);
+            console.warn(`module signature verification: ${verdict} (${url})`);
         }
         const bridge =
             msg.bridgePort && msg.bridgeSab

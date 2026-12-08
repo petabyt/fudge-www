@@ -3,9 +3,10 @@ import Base from "./Base.astro";
 
 interface Props {
   frontmatter: { title: string; date?: Date };
+  pageClass?: string;
 }
 
-const { frontmatter } = Astro.props;
+const { frontmatter, pageClass } = Astro.props;
 
 /* deterministic "Sep 25, 2026" formatting — no build-locale dependence */
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -15,7 +16,7 @@ function dateFmt(d: Date): string {
 ---
 
 <Base title={frontmatter.title}>
-  <article>
+  <article class={pageClass}>
     <h1>{frontmatter.title}</h1>
     {frontmatter.date && (
       <p class="post-date">

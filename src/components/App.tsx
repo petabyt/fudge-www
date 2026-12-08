@@ -4,7 +4,8 @@ import { Frontend } from "../backend/frontend";
 import { browserApiStatus, type ApiHint, type RadioKind } from "../backend/apiCheck";
 import { isLinuxPlatform } from "../backend/platform";
 import { PakScreen, PakTransport, WidgetType } from "../backend/libpak.js";
-import { manifests } from "../manifests";
+import { manifests as bundledManifests } from "../manifests";
+import { loadExternalManifest, moduleWasmUrl, moduleWasmFallbackUrl } from "../backend/externalManifest";
 import {
     bondRequiredUuids,
     findGroup,
@@ -13,16 +14,13 @@ import {
     targetTransports,
     webDemoChoice,
     webDemoRunnable,
-    wasmBlobName,
     type PakModuleManifest,
     type PakTarget,
     type SetupChoice,
 } from "../backend/manifest";
 import {
     Connecting,
-    SetupPicker,
     TargetGrid,
-    UnsupportedTarget,
     BrowserSupportPanel,
     type ConnPhase,
 } from "../screens/Connecting";
@@ -57,6 +55,7 @@ interface Selection {
     moduleId?: string;
     targetIndex?: number;
     setupOption?: string;
+    source?: string;
 }
 
 /** A history entry: selection params + which screen is showing. Unsupported
@@ -94,11 +93,13 @@ function parseRoute(search: string): Route {
                 ? Math.max(0, parseInt(q.get("target") ?? "0", 10) || 0)
                 : undefined,
             setupOption: q.has("option") ? q.get("option")! : undefined,
+            source: q.get("source") ?? undefined,
         },
         screen: (q.get("screen") as Route["screen"]) ?? undefined,
     };
 }
 
+function routeHelpers(manifests: PakModuleManifest[]) {
 function resolveTarget(sel: Selection): {
     m?: PakModuleManifest;
     t?: PakTarget;
@@ -113,20 +114,22 @@ function resolveTarget(sel: Selection): {
 
 function groupForSel(sel: Selection): ReturnType<typeof findGroup> {
     if (sel.company && sel.deviceType)
-        return findGroup(manifests, sel.company, sel.deviceType);
+        return findGroup(manifests, sel.company, sel.deviceType, sel.source);
     const { m, t } = resolveTarget(sel);
     if (!m || !t) return undefined;
     return findGroup(
         manifests,
         t.company ?? t.companies?.[0] ?? m.name,
-        t.deviceType
+        t.deviceType,
+        m.externalUrl ? m.id : undefined
     );
 }
 
 function selFromChoice(
     company: string,
     deviceType: string,
-    c: SetupChoice
+    c: SetupChoice,
+    source?: string
 ): Selection {
     return {
         company,
@@ -135,6 +138,7 @@ function selFromChoice(
         moduleId: c.member.manifest.id,
         targetIndex: c.member.index,
         setupOption: c.option?.name,
+        source,
     };
 }
 
@@ -142,11 +146,11 @@ function selFromChoice(
 function expandSel(sel: Selection): Selection {
     if (sel.targetIndex !== undefined || !sel.company || !sel.deviceType)
         return sel;
-    const g = findGroup(manifests, sel.company, sel.deviceType);
+    const g = findGroup(manifests, sel.company, sel.deviceType, sel.source);
     if (!g) return sel;
     const choices = groupChoices(g);
     if (choices.length !== 1) return sel;
-    return selFromChoice(sel.company, sel.deviceType, choices[0]);
+    return selFromChoice(sel.company, sel.deviceType, choices[0], sel.source);
 }
 
 /** Pin a selection down to one manifest target plus a setup option that the
@@ -161,7 +165,7 @@ function resolveSel(
 ): { m: PakModuleManifest; t: PakTarget; index: number; option?: string } | undefined {
     const group =
         sel.company && sel.deviceType
-            ? findGroup(manifests, sel.company, sel.deviceType)
+            ? findGroup(manifests, sel.company, sel.deviceType, sel.source)
             : undefined;
     const m = sel.moduleId
         ? manifests.find((x) => x.id === sel.moduleId)
@@ -178,7 +182,7 @@ function resolveSel(
             : undefined;
     if (index === undefined && group) {
         const mem = group.members.filter((x) => x.manifest.id === m.id);
-        // a multi-member group cannot pin one target (transport screen)
+        // a multi-member group cannot pin one target until a choice is made
         if (mem.length === 1) index = mem[0].index;
     }
     if (sel.setupOption) {
@@ -203,7 +207,7 @@ function resolveSel(
 
 /** Enforce the session invariant: target and setup option are always known
  * and consistent before a connecting/dashboard screen. Unresolvable
- * selections keep their group-level params (the transport screen can still
+ * selections keep their group-level params (the device picker can still
  * list choices) and lose screens that require a resolved target; a dropped
  * (stale) option downgrades connecting/dashboard to the option screen. */
 function normalizeRoute(r: Route): Route {
@@ -218,6 +222,7 @@ function normalizeRoute(r: Route): Route {
                 company: r.sel.company,
                 deviceType: r.sel.deviceType,
                 transport: r.sel.transport,
+                source: r.sel.source,
             },
             screen: undefined,
         };
@@ -252,6 +257,9 @@ function inferScreen(
     return "connecting";
 }
 
+return { resolveTarget, groupForSel, selFromChoice, expandSel, resolveSel, normalizeRoute, inferScreen };
+}
+
 function routeUrl(r: Route): string {
     const q = new URLSearchParams();
     if (r.sel.company) q.set("company", r.sel.company);
@@ -262,12 +270,15 @@ function routeUrl(r: Route): string {
     if (r.sel.targetIndex !== undefined)
         q.set("target", String(r.sel.targetIndex));
     if (r.sel.setupOption) q.set("option", r.sel.setupOption);
+    if (r.sel.source) q.set("source", r.sel.source);
     if (r.screen) q.set("screen", r.screen);
+    const moduleUrl = new URLSearchParams(location.search).get("moduleUrl");
+    if (moduleUrl) q.set("moduleUrl", moduleUrl);
     const qs = q.toString();
     return `${location.pathname}${qs ? `?${qs}` : ""}`;
 }
 
-function viewStep(r: Route): Step {
+function routeStep(r: Route, inferScreen: (sel: Selection) => "transport" | "connecting" | undefined): Step {
     if (r.screen === "dashboard") return "dashboard";
     if (r.screen === "modules" || r.screen === "about") return r.screen;
     if (r.sel.targetIndex === undefined)
@@ -381,7 +392,7 @@ function lastConnected(ts: number): string {
 /** Icon + the transport the saved record was connected through. Resolved
  * through the target/option invariant so stale targetIndex records show the
  * right device glyph. */
-function SavedTargetBits({ rec }: { rec: SavedDevice }) {
+function SavedTargetBits({ rec, resolveSel }: { rec: SavedDevice; resolveSel: ReturnType<typeof routeHelpers>["resolveSel"] }) {
     const res = resolveSel({
         moduleId: rec.manifestId,
         targetIndex: rec.targetIndex,
@@ -399,6 +410,33 @@ function SavedTargetBits({ rec }: { rec: SavedDevice }) {
 }
 
 export default function App() {
+    const [url, setUrl] = useState(() => new URLSearchParams(location.search).get("moduleUrl"));
+    const [loaded, setLoaded] = useState<{ url: string; manifest?: PakModuleManifest; error?: string } | null>(null);
+    useEffect(() => {
+        const onPop = (): void => setUrl(new URLSearchParams(location.search).get("moduleUrl"));
+        window.addEventListener("popstate", onPop);
+        return () => window.removeEventListener("popstate", onPop);
+    }, []);
+    useEffect(() => {
+        if (!url) return;
+        const controller = new AbortController();
+        void loadExternalManifest(url, controller.signal).then(
+            (manifest) => setLoaded({ url, manifest }),
+            (error) => { if (!controller.signal.aborted) setLoaded({ url, error: String(error) }); }
+        );
+        return () => controller.abort();
+    }, [url]);
+    if (url && loaded?.url !== url) {
+        // Placeholder: Daniel to provide external module loading copy.
+        return <div class="app-shell"><div class="app-content">[Loading external module…]</div></div>;
+    }
+    const external = url ? loaded?.manifest : undefined;
+    return <AppSession key={url ?? "built-in"} manifests={external ? [external, ...bundledManifests] : bundledManifests} externalOnly={!!url} externalError={url ? loaded?.error : undefined} />;
+}
+
+function AppSession({ manifests, externalOnly, externalError }: { manifests: PakModuleManifest[]; externalOnly: boolean; externalError?: string }) {
+    const { resolveTarget, groupForSel, selFromChoice, expandSel, resolveSel, normalizeRoute, inferScreen } = routeHelpers(manifests);
+    const viewStep = (r: Route): Step => routeStep(r, inferScreen);
     const initial = normalizeRoute(parseRoute(window.location.search));
     const [sel, setSel] = useState<Selection>(initial.sel);
     const manifest: PakModuleManifest | undefined = manifests.find(
@@ -412,6 +450,7 @@ export default function App() {
     const [blocked, setBlocked] = useState<{
         company: string;
         deviceType: string;
+        source?: string;
     } | null>(null);
 
     const clientRef = useRef<Frontend | null>(null);
@@ -651,7 +690,8 @@ export default function App() {
         });
         // Kick off wasm load immediately; completion arrives via `ready`.
         void client.init({
-            wasmUrl: `${base}modules/${wasmBlobName(m)}`,
+            wasmUrl: moduleWasmUrl(m, base),
+            wasmFallbackUrl: moduleWasmFallbackUrl(m),
             setupOption: option,
             signature: m.signature,
         });
@@ -667,7 +707,7 @@ export default function App() {
         const disc = t.bluetoothFilters ?? [];
         let savedUsed: SavedDevice | undefined;
         if (usedTransport === "usb") {
-            const uf = t.usbFilter;
+            const uf = t.usbFilter ?? t.usbFilters?.[0];
             if (!uf || (uf.vid === undefined && uf.pid === undefined)) {
                 appendLog("[connect] no usb filter - skipping pairing");
             } else {
@@ -905,13 +945,22 @@ export default function App() {
         clientRef.current = null;
     };
 
+    useEffect(() => () => {
+        runIdRef.current++;
+        if (forceCancelTimer.current) clearTimeout(forceCancelTimer.current);
+        clientRef.current?.terminate();
+        clientRef.current = null;
+    }, []);
+
     // -- history effects -------------------------------------------------------
 
     // Browser-initiated navigation: reconcile state from the URL. Never
     // pushes; leaving a live dashboard session tears down and rewrites to
     // the grid. Landing on a connecting entry goes idle (no auto-retry).
     useEffect(() => {
+        const mountedModuleUrl = new URLSearchParams(location.search).get("moduleUrl");
         const onPop = (): void => {
+            if (new URLSearchParams(location.search).get("moduleUrl") !== mountedModuleUrl) return;
             const next = normalizeRoute(parseRoute(location.search));
             const cur = navRef.current;
 
@@ -988,6 +1037,7 @@ export default function App() {
         if (
             m &&
             t &&
+            !m.externalUrl &&
             webDemoChoice(m, effectiveTransport(route.sel, t) ?? 0) &&
             viewStep(route) === "connecting"
         ) {
@@ -1004,42 +1054,25 @@ export default function App() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const beginChoice = (c: SetupChoice, company: string, deviceType: string): void => {
+    const beginChoice = (c: SetupChoice, company: string, deviceType: string, source?: string): void => {
         const m = c.member.manifest;
         const t = c.member.target;
-        const selNext = selFromChoice(company, deviceType, c);
+        const selNext = selFromChoice(company, deviceType, c, source);
         if (!webDemoChoice(m, c.transport)) {
-            setBlocked({ company, deviceType });
+            setBlocked({ company, deviceType, source });
             return;
         }
         pushRoute({ sel: selNext, screen: "connecting" });
         void startConnection(m, t, c.option?.name, undefined, c.transport === PakTransport.USB ? "usb" : "bt");
     };
 
-    const chooseGroup = (company: string, deviceType: string): void => {
-        const group = findGroup(manifests, company, deviceType);
-        if (!group) return;
-        const choices = groupChoices(group);
-        if (!choices.length) {
-            setBlocked({ company, deviceType });
-            return;
-        }
-        if (choices.length === 1) {
-            beginChoice(choices[0], company, deviceType);
-            return;
-        }
+    const chooseGroup = (company: string, deviceType: string, source?: string): void => {
+        setBlocked(null);
+        if (sel.company === company && sel.deviceType === deviceType && sel.source === source && step === "transport") return;
         pushRoute({
-            sel: { company, deviceType },
+            sel: { company, deviceType, source },
             screen: "transport",
         });
-    };
-
-    const chooseChoice = (choice: SetupChoice): void => {
-        beginChoice(
-            choice,
-            sel.company ?? choice.member.target.company ?? choice.member.manifest.name,
-            sel.deviceType ?? choice.member.target.deviceType
-        );
     };
 
     /** Saved-list click: enter the same wizard flow carrying the record. */
@@ -1219,9 +1252,6 @@ export default function App() {
         leaveToGrid();
     };
 
-    // Unsupported (JS / no-web-radio) targets: the dialog is derived from the
-    // selection, not a step of its own, so Back from it works like any other
-    // screen.
     /** Sidebar (app mode) navigation: app screens are context-free routes. */
     const navigateApp = (screen: "target" | "modules" | "about"): void => {
         if (screen === "target") {
@@ -1247,57 +1277,13 @@ export default function App() {
             );
         }
         const unsupported =
-        !!manifest &&
+        step !== "transport" && !!manifest &&
         !!target &&
         !webDemoChoice(manifest, effectiveTransport(sel, target) ?? 0);
-    if (unsupported && target && manifest) {
-        return (
-            <div class="app-wrap">
-                <UnsupportedTarget
-                    company={company}
-                    deviceType={target.deviceType}
-                    onClose={() => goBack({ sel: {} })}
-                />
-            </div>
-        );
-    }
-
-    if (step === "transport") {
-        const group = groupForSel(sel);
-        if (group) {
-            if (!groupChoices(group).length) {
-                return (
-                    <div class="app-wrap">
-                        <UnsupportedTarget
-                            company={group.company}
-                            deviceType={group.deviceType}
-                            onClose={() => goBack({ sel: {} })}
-                        />
-                    </div>
-                );
-            }
-            return (
-                <div class="app-wrap">
-                    <SetupPicker
-                        group={group}
-                        onProceed={chooseChoice}
-                    />
-                    {blocked ? (
-                        <UnsupportedTarget
-                            company={blocked.company}
-                            deviceType={blocked.deviceType}
-                            onClose={() => setBlocked(null)}
-                        />
-                    ) : null}
-                </div>
-            );
-        }
-    }
-
-    if (step === "connecting" && target) {
+    if (step === "connecting" && target && !unsupported) {
         if (connPhase === "addump" && dumpReq) {
             return (
-                <div class="app-wrap">
+                <div class="app-wrap app-connecting-wrap">
                     <AdvDump
                         name={dumpReq.name}
                         error={dumpReq.error}
@@ -1311,7 +1297,7 @@ export default function App() {
             );
         }
         return (
-            <div class="app-wrap">
+            <div class="app-wrap app-connecting-wrap">
                 <Connecting
                     phase={connPhase}
                     percent={percent}
@@ -1335,7 +1321,7 @@ export default function App() {
         );
     }
 
-    if (step === "dashboard" && target) {
+    if (step === "dashboard" && target && !unsupported) {
             return (
                 <Session
                     company={company}
@@ -1361,7 +1347,8 @@ export default function App() {
         ? { reason: st.secure ? "apis" : "insecure", radios: missingRadios, fromFailure: false }
         : null;
     return (
-        <div class="app-wrap">
+        <div class="app-wrap app-connect-wrap">
+            <div class="app-connect-notices">
             <div class="app-warn">
                 The web-based client is still a work in progress and may not work well yet.
                 <br/>
@@ -1382,7 +1369,7 @@ export default function App() {
                                     class="app-saved-row"
                                     onClick={() => startSaved(rec)}
                                 >
-                                    <SavedTargetBits rec={rec} />
+                                    <SavedTargetBits rec={rec} resolveSel={resolveSel} />
                                     <b>{rec.name}</b>
                                     <span class="app-saved-time" title={rec.uniqueId}>
                                         last connected {lastConnected(rec.ts)}
@@ -1403,14 +1390,17 @@ export default function App() {
                     </div>
                 </div>
             ) : null}
-            <TargetGrid onSelect={chooseGroup} />
-            {blocked ? (
-                <UnsupportedTarget
-                    company={blocked.company}
-                    deviceType={blocked.deviceType}
-                    onClose={() => setBlocked(null)}
-                />
-            ) : null}
+            </div>
+            {/* Placeholder: Daniel to provide external module error copy. */}
+            {externalError && <div class="app-warn">[External module failed to load] <code>{externalError}</code></div>}
+            <TargetGrid
+                manifests={manifests}
+                externalOnly={externalOnly}
+                selectedGroup={step === "transport" || unsupported ? groupForSel(sel) : undefined}
+                onSelect={chooseGroup}
+                onProceed={(choice, group) => beginChoice(choice, group.company, group.deviceType, group.source)}
+                blocked={unsupported ? groupForSel(sel) : blocked}
+            />
         </div>
     );
     })();
@@ -1421,10 +1411,7 @@ export default function App() {
     const bar = (() => {
         if (step === "modules") return { title: "Modules", onBack: () => goBack({ sel: {} }) };
         if (step === "about") return { title: "About Fudge", onBack: () => goBack({ sel: {} }) };
-        if (step === "transport") {
-            const group = groupForSel(sel);
-            if (group) return { title: group.company, onBack: () => goBack({ sel: {} }) };
-        }
+        if (step === "transport") return { title: "Connect to a device", onBack: () => goBack({ sel: {} }) };
         if (step === "connecting" && target) {
             return {
                 title:
@@ -1448,13 +1435,13 @@ export default function App() {
                     onSelectScreen={selectPakScreen}
                     onDisconnect={() => void disconnectDevice()}
                 />
-            ) : (
+            ) : step !== "connecting" ? (
                 <Sidebar
                     mode="app"
                     active={step === "transport" ? "target" : step}
                     onNavigate={navigateApp}
                 />
-            )}
+            ) : null}
             <div class="app-main">
                 {step === "dashboard" ? null : <ActionBar {...bar} />}
                 <div class="app-content">{content}</div>

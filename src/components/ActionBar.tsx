@@ -29,14 +29,14 @@ export function ActionBar({ title, onBack, href }: Props) {
                     {arrow}
                 </a>
             ) : (
-                <div
+                <button
+                    type="button"
                     class="app-icon-btn app-actionbar-back"
-                    role="button"
                     aria-label="Back"
                     onClick={onBack}
                 >
                     {arrow}
-                </div>
+                </button>
             )}
             <h1>{title}</h1>
         </div>

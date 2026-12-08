@@ -10,7 +10,8 @@
         "src/tests/*.test.ts"
     ],
     "project": ["src/**/*.{ts,tsx,astro}"],
-    "ignoreDependencies": ["wrangler", "vite"],
+    "ignore": ["libpak/**", "old/**"],
+    "ignoreDependencies": ["vite"],
     "ignoreExportsUsedInFile": true,
     "rules": {
         "unresolved": "off"

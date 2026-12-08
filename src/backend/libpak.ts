@@ -17,6 +17,8 @@ export enum WidgetType {
 /** enum WidgetGroup (libpak/include/runtime.h) */
 export enum WidgetGroup {
     Default = 0,
+    Liveview = 1,
+    Audio = 2,
 }
 
 /** enum PakScreen (libpak/include/runtime.h) */
@@ -38,7 +40,7 @@ export const PakDeviceFilter = {
     CONNECTED: 2,
 } as const;
 
-/** enum PakTransport (libpak/include/runtime.h) */
+/** enum PakTransport (libpak/include/manifest.h) */
 export const PakTransport = {
     BLUETOOTH: 1,
     USB: 2,

@@ -134,7 +134,7 @@ class Writer {
 // Core structs (libpak/include/runtime.h)
 // ---------------------------------------------------------------------------
 
-/** struct PakModule — instance handle + callback function pointers. Size 80. */
+/** struct PakModule — instance handle + callback function pointers. Size 88. */
 export class PakModule {
     net!: number;
     bt!: number;
@@ -149,16 +149,17 @@ export class PakModule {
     on_idle_tick!: number;
     on_disconnect!: number;
     on_switch_screen!: number;
+    on_switch_storage_device!: number;
     on_request_file_contents!: number;
     on_request_file_thumbnail!: number;
-    on_request_file_metadata!: number;
+    on_request_object_info!: number;
     on_request_liveview_frame!: number;
-    on_get_file_contents!: number;
-    on_setting_changed!: number;
+    on_receive_file_contents!: number;
+    on_widget_updated!: number;
     on_run_test!: number;
     on_custom_command!: number;
 
-    static readonly size = 84;
+    static readonly size = 88;
     static readonly align = 4;
     /** Offset of `struct PakBt *bt` — the runtime keeps one context alive
      * there for the session (NimBLE glue null-checks it before pak_bt_*). */
@@ -180,12 +181,13 @@ export class PakModule {
         m.on_idle_tick = r.u32();
         m.on_disconnect = r.u32();
         m.on_switch_screen = r.u32();
+        m.on_switch_storage_device = r.u32();
         m.on_request_file_contents = r.u32();
         m.on_request_file_thumbnail = r.u32();
-        m.on_request_file_metadata = r.u32();
+        m.on_request_object_info = r.u32();
         m.on_request_liveview_frame = r.u32();
-        m.on_get_file_contents = r.u32();
-        m.on_setting_changed = r.u32();
+        m.on_receive_file_contents = r.u32();
+        m.on_widget_updated = r.u32();
         m.on_run_test = r.u32();
         m.on_custom_command = r.u32();
         return m;
@@ -213,7 +215,8 @@ export class PakFileHandle {
 }
 
 /** struct PakFileMetadata { const char *filename; const char *mime_type;
- *  uint64_t file_size; int image_width; int image_height; int orientation; }
+ *  uint64_t file_size; int image_width; int image_height; int orientation;
+ *  const char *created_date; }
  *  — size 32. */
 export class PakFileMetadata {
     filename!: number;
@@ -222,6 +225,7 @@ export class PakFileMetadata {
     image_width!: number;
     image_height!: number;
     orientation!: number;
+    created_date!: number;
 
     static readonly size = 32;
     static readonly align = 8;
@@ -236,6 +240,7 @@ export class PakFileMetadata {
         md.image_width = r.i32();
         md.image_height = r.i32();
         md.orientation = r.i32();
+        md.created_date = r.u32();
         return md;
     }
 }
@@ -255,14 +260,14 @@ export interface DecodedWidget {
     value?: number | string;
     slider?: { v: number; min: number; max: number };
     options?: string[];
-    graph?: { x_axis_name: string; y_axis_name: string; values: number[] };
+    graph?: { x_axis_name: string; y_axis_name: string; values: number[]; add_refresh_button: boolean };
     equalizer?: { bands: { name: string; value: number; min: number; max: number }[] };
 }
 
 /** struct PakWidget { const char *title; enum WidgetGroup group;
- *  int disabled; enum WidgetType type; union SettingUnion u; } — size 32,
+ *  int disabled; enum WidgetType type; union SettingUnion u; } — size 36,
  *  union base @16. The widget's name lives outside the struct since the
- *  libpak API change (pak_rt_set_widget / on_setting_changed take it as a
+ *  libpak API change (pak_rt_set_widget / on_widget_updated take it as a
  *  separate argument). Decoded straight into a plain object for the UI. */
 export function decodeWidget(
     mem: MemIO,
@@ -311,6 +316,8 @@ export function decodeWidget(
             break;
         }
         case WidgetType.Graph: {
+            const refresh = !!mem.u8(u.p);
+            u.skip(4); // _Bool and padding before the first pointer
             const xAxis = u.u32();
             const yAxis = u.u32();
             const n = Math.max(0, u.i32());
@@ -321,6 +328,7 @@ export function decodeWidget(
                 for (let i = 0; i < n && i < 4096; i++) points.push(pr.i32());
             }
             out.graph = {
+                add_refresh_button: refresh,
                 x_axis_name: xAxis ? mem.cstring(xAxis) : "",
                 y_axis_name: yAxis ? mem.cstring(yAxis) : "",
                 values: points,
@@ -357,8 +365,8 @@ export function decodeWidget(
     return out;
 }
 
-/** Fill a 32-byte PakWidget describing a user setting change so the module's
- * on_setting_changed sees the same struct shape it registered with. The
+/** Fill a 36-byte PakWidget describing a user setting change so the module's
+ * on_widget_updated sees the same struct shape it registered with. The
  * widget's name rides as a separate callback argument (see
  * Module.setWidgetValue); for equalizers the host passes the complete new
  * band array. `allocStr` must allocate a NUL-terminated string in linear
@@ -376,7 +384,7 @@ export function writeSettingWidget(
     alloc: (bytes: number) => number
 ): void {
     // zero first: the free-list hands back dirty scratch
-    mem.setBytes(ptr, new Uint8Array(32));
+    mem.setBytes(ptr, new Uint8Array(36));
     const w = new Writer(mem, ptr);
     w.setU32(0); // title
     w.setI32(WidgetGroup.Default);
@@ -428,14 +436,14 @@ export function writeSettingWidget(
     }
 }
 
-/** struct PakStorageInfo { unsigned n_files_total; enum PakSortedBy sorted_by;
- *  uint64_t size_bytes; uint64_t used_bytes; int is_live; } — size 32. */
+/** struct PakStorageInfo { unsigned n_files_root; enum PakSortedBy sorted_by;
+ *  enum PakStorageType type; uint64_t size_bytes; uint64_t used_bytes; } — size 32. */
 export class PakStorageInfo {
-    n_files_total!: number;
+    n_files_root!: number;
     sorted_by!: number;
+    type!: number;
     size_bytes!: bigint;
     used_bytes!: bigint;
-    is_live!: number;
 
     static readonly size = 32;
     static readonly align = 8;
@@ -443,12 +451,12 @@ export class PakStorageInfo {
     static read(mem: MemIO, ptr: number): PakStorageInfo {
         const s = new PakStorageInfo();
         const r = new Reader(mem, ptr);
-        s.n_files_total = r.u32();
+        s.n_files_root = r.u32();
         s.sorted_by = r.i32();
+        s.type = r.i32();
         r.align(8); // uint64_t
         s.size_bytes = r.u64();
         s.used_bytes = r.u64();
-        s.is_live = r.i32();
         return s;
     }
 }
@@ -513,8 +521,8 @@ export class PakBtAdapter {
     }
 }
 
-/** struct PakBtDevice { priv; int is_classic; int is_connected; int is_bonded;
- *  char name[64]; char mac_address[64]; uint32_t btclass; } — size 148. */
+/** struct PakBtDevice { priv; _Bool flags[3]; char name[64];
+ *  char mac_address[64]; uint32_t btclass; } — size 140. */
 export class PakBtDevice {
     is_classic!: number;
     is_connected!: number;
@@ -523,18 +531,19 @@ export class PakBtDevice {
     mac_address!: string;
     btclass!: number;
 
-    static readonly size = 148;
+    static readonly size = 140;
     static readonly align = 4;
 
     static read(mem: MemIO, ptr: number): PakBtDevice {
         const d = new PakBtDevice();
         const r = new Reader(mem, ptr);
         r.skip(4); // priv
-        d.is_classic = r.i32();
-        d.is_connected = r.i32();
-        d.is_bonded = r.i32();
+        d.is_classic = mem.u8(r.p++);
+        d.is_connected = mem.u8(r.p++);
+        d.is_bonded = mem.u8(r.p++);
         d.name = r.chars(64);
         d.mac_address = r.chars(64);
+        r.align(4);
         d.btclass = r.u32();
         return d;
     }
@@ -553,11 +562,12 @@ export class PakBtDevice {
     ): void {
         const w = new Writer(mem, ptr);
         w.skip(4); // priv
-        w.setI32(v.is_classic);
-        w.setI32(v.is_connected);
-        w.setI32(v.is_bonded);
+        mem.setU8(w.p++, v.is_classic ? 1 : 0);
+        mem.setU8(w.p++, v.is_connected ? 1 : 0);
+        mem.setU8(w.p++, v.is_bonded ? 1 : 0);
         w.setChars(v.name, 64);
         w.setChars(v.mac_address, 64);
+        w.align(4);
         w.setU32(v.btclass);
     }
 }

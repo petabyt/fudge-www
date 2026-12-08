@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { proxyGithubRelease } from "./src/backend/githubReleaseProxy.js";
 
 // Module blobs live at the repo root; served in dev and copied on build.
 const MODULES_DIR = fileURLToPath(new URL("./modules", import.meta.url));
@@ -134,6 +135,23 @@ function crossOriginIsolation(): Plugin {
     };
 }
 
+/** Mirror the Pages Function in Astro dev; astro preview is static-only. */
+function githubReleaseDev(): Plugin {
+    return {
+        name: "github-release-proxy-dev",
+        configureServer(server) {
+            server.middlewares.use(async (req, res, next) => {
+                if (req.url?.split("?")[0] !== "/api/github-release") return next();
+                const request = new Request(`http://localhost${req.url}`, { method: req.method });
+                const response = await proxyGithubRelease(request);
+                res.statusCode = response.status;
+                response.headers.forEach((value, name) => res.setHeader(name, value));
+                res.end(Buffer.from(await response.arrayBuffer()));
+            });
+        },
+    };
+}
+
 // App-scoped offline support: emits dist/app-sw.js — a dependency-free
 // service worker registered with scope /app that precaches the app shell
 // (html, chunks, css, wasm modules, icons) and serves it offline. Marketing
@@ -211,6 +229,7 @@ const SW_RUNTIME = [
     '    if (e.request.method !== "GET") return;',
     "    const url = new URL(e.request.url);",
     "    if (url.origin !== self.location.origin) return;",
+    '    if (url.pathname === "/api/github-release") return;',
     '    if (e.request.mode === "navigate") {',
     "        e.respondWith(navigate(e.request));",
     "        return;",
@@ -276,6 +295,6 @@ export default defineConfig({
         },
     ],
     vite: {
-        plugins: [crossOriginIsolation(), pakManifests(), pakModules(), pakJsapi()],
+        plugins: [crossOriginIsolation(), githubReleaseDev(), pakManifests(), pakModules(), pakJsapi()],
     },
 });

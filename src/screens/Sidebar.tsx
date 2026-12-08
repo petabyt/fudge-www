@@ -53,53 +53,56 @@ export function Sidebar({
     onDisconnect,
 }: Props) {
     return (
-        <div class="app-side">
-            <div class="app-side-brand">
-                <a href="/">Fudge</a>
-            </div>
+        <aside class="app-side" aria-label="App navigation">
+            <a class="app-side-brand" href="/">Fudge</a>
             {mode === "app" ? (
                 APP_ITEMS.map((item) => (
-                    <div
+                    <button
                         key={item.id}
+                        type="button"
                         class={"app-side-item" + (active === item.id ? " active" : "")}
-                        role="button"
+                        aria-current={active === item.id ? "page" : undefined}
+                        title={item.label}
                         onClick={() => onNavigate(item.id)}
                     >
                         <span class="app-side-icon" dangerouslySetInnerHTML={{ __html: item.icon }} />
                         <span class="app-side-label">{item.label}</span>
-                    </div>
+                    </button>
                 ))
             ) : (
                 <>
                     {SCREEN_ITEMS.filter((n) => screens?.includes(n.id)).map((n) => (
-                        <div
+                        <button
                             key={n.id}
+                            type="button"
                             class={
                                 "app-side-item" +
                                 (n.id === activeScreen ? " active" : "")
                             }
-                            role="button"
+                            aria-current={n.id === activeScreen ? "page" : undefined}
+                            title={n.label}
                             onClick={() => onSelectScreen?.(n.id)}
                         >
                             <span class="app-side-icon" dangerouslySetInnerHTML={{ __html: n.icon }} />
                             <span class="app-side-label">{n.label}</span>
-                        </div>
+                        </button>
                     ))}
                     {onDisconnect && (
                         <>
                             <div class="app-side-spacer" />
-                            <div
+                            <button
+                                type="button"
                                 class="app-side-item app-side-exit"
-                                role="button"
+                                title="Disconnect"
                                 onClick={() => onDisconnect()}
                             >
                                 <span class="app-side-icon" dangerouslySetInnerHTML={{ __html: disconnectIcon }} />
                                 <span class="app-side-label">Disconnect</span>
-                            </div>
+                            </button>
                         </>
                     )}
                 </>
             )}
-        </div>
+        </aside>
     );
 }
